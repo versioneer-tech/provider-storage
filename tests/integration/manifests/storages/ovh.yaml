@@ -1,13 +1,13 @@
 # Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
 # SPDX-License-Identifier: Apache-2.0
 
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: storage-ovh-it
   namespace: provider-storage-it
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   principal: provider-storage-ovh-it
   providerIdentity: it
@@ -34,13 +34,13 @@ spec:
       matchLabels:
         provider: ovh
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: storage-ovh-it2
   namespace: provider-storage-it
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   principal: provider-storage-ovh-it2
   providerIdentity: it2

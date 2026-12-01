@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
   name: s-joe
 spec:
   bucketAccessGrants:
@@ -83,12 +83,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     userRef:
@@ -109,12 +109,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     region: eu-west-1
@@ -136,12 +136,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 type: Opaque
 ---
 apiVersion: iam.aws.m.upbound.io/v1beta1
@@ -154,12 +154,12 @@ metadata:
   name: provider-storage.s-jeff.s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     path: /provider-storage/managed/
@@ -196,12 +196,12 @@ metadata:
   name: provider-storage.s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     path: /provider-storage/managed/
@@ -235,12 +235,12 @@ metadata:
   name: s-joe.s-joe.own
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     policyArnRef:
@@ -261,12 +261,12 @@ metadata:
   name: s-joe.s-jeff-shared.req
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     policyArnRef:
@@ -287,12 +287,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     path: /provider-storage/managed/

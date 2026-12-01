@@ -2,7 +2,7 @@
 
 Use `bootstrap-iam.sh` to prepare the cloud identity that Crossplane uses.
 The script supports AWS, OTC, OVHcloud, and CloudFerro. MinIO uses its own
-(in cluster) [controller setup](https://github.com/versioneer-tech/provider-storage/blob/main/minio/dependencies/README.md).
+[controller setup](https://github.com/versioneer-tech/provider-storage/blob/main/minio/dependencies/README.md).
 
 Three identities have different purposes:
 
@@ -10,15 +10,10 @@ Three identities have different purposes:
 - The controller manages buckets and consumer identities through a `ProviderConfig`.
 - Consumers use the credentials that Provider Storage creates for bucket access.
 
-Bootstrap needs broad IAM permissions to create identities and assign roles.
-The operator decides where and when to run it: on a specific host, in a
-CI/CD pipeline, or on a local machine. Protect the administrator login and
-generated credentials with the access controls for that environment. Deploy
-only the controller credential to the cluster.
-
-Review the script and its embedded permission policies before `apply`.
-Use a bootstrap login with the permissions listed for your backend below.
-Crossplane does not use that administrator login.
+Run bootstrap on a trusted host or CI worker. It needs broad IAM permissions;
+review the script and its embedded policies before `apply`. Protect the
+administrator login and generated credentials. Deploy only the controller
+credential to the cluster. Required permissions are listed by backend below.
 
 ## Install
 
@@ -32,17 +27,31 @@ Cloud operations also need these tools:
 | OVHcloud | Official `ovhcloud` CLI |
 | CloudFerro | OpenStack CLI |
 
-Download the script and put it on your command path:
+Download the script and release checksums into a new temporary directory.
+Replace `<!version!>` with the selected release version:
 
 ```bash
-mkdir -p "$HOME/.local/bin"
+bash -euo pipefail <<'BASH'
+release="<!version!>"
+install_dir="$(mktemp -d)"
+trap 'rm -rf "$install_dir"' EXIT
 curl --fail --silent --show-error --location \
-  https://raw.githubusercontent.com/versioneer-tech/provider-storage/<!version!>/scripts/bootstrap-iam.sh \
-  --output "$HOME/.local/bin/bootstrap-iam.sh"
-chmod 0755 "$HOME/.local/bin/bootstrap-iam.sh"
+  "https://github.com/versioneer-tech/provider-storage/releases/download/$release/bootstrap-iam.sh" \
+  --output "$install_dir/bootstrap-iam.sh"
+curl --fail --silent --show-error --location \
+  "https://github.com/versioneer-tech/provider-storage/releases/download/$release/release-checksums.txt" \
+  --output "$install_dir/release-checksums.txt"
+(cd "$install_dir" && sha256sum --check --ignore-missing release-checksums.txt)
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$install_dir/bootstrap-iam.sh" "$HOME/.local/bin/bootstrap-iam.sh"
+BASH
 export PATH="$HOME/.local/bin:$PATH"
 bootstrap-iam.sh --help
 ```
+
+Stop if either download or checksum verification fails. Keep the release
+version with the deployment's source records. Checksums identify file content;
+they do not verify its build origin.
 
 ## Configure and apply
 
@@ -55,30 +64,21 @@ bootstrap-iam.sh ovh apply
 bootstrap-iam.sh ovh verify
 ```
 
-`configure` asks for the account or domain, project, region, and other
-installation settings. It saves them locally without a cloud login. Backend
-variables can supply prompt defaults. See the settings below for overrides.
+| Command | Login needed | Result |
+| --- | --- | --- |
+| `configure` | None | Prompts for installation settings and saves them locally. |
+| `show` | None | Shows saved settings and identity IDs without secret values. |
+| `apply` | Bootstrap administrator | Creates or updates cloud resources and saves controller credentials; reuses existing credentials. |
+| `verify` | Controller | Runs read-only authentication and backend access checks. |
+| `render-secrets` | None | Prints Secret manifests from the local file; makes no cloud or Kubernetes calls. |
 
-`apply` needs the bootstrap administrator's cloud login. It creates or
-updates the controller and reuses existing credentials. `verify` uses the
-controller credential to test access; it needs no administrator login.
-AWS `assume-role` mode needs its external credential source for verification.
-Verify uses read-only checks and reports the target and each passed check.
-It checks authentication and the operations listed below.
-It does not prove every permission used during Storage reconciliation.
-
-| Command | Result |
-| --- | --- |
-| `configure` | Saves and validates installation settings. |
-| `show` | Shows saved settings and identity IDs without secret values. |
-| `apply` | Creates or updates cloud resources and saves controller credentials. |
-| `verify` | Tests controller authentication and backend access. |
-| `render-secrets` | Prints Kubernetes Secret manifests from the local file. It makes no cloud or Kubernetes calls. |
+`verify` reports the target and each passed check. It covers the operations
+listed for each backend, not every permission used during reconciliation.
+AWS `assume-role` verification needs its external credential source.
 
 ### Settings
 
-Set these variables before `configure` to supply prompt defaults or overrides.
-Use the same saved settings for later operations.
+Set these variables before `configure` to supply prompt defaults or overrides:
 
 | Backend | Variables |
 | --- | --- |
@@ -122,13 +122,8 @@ This mode does not need a rendered controller Secret.
 
 ### Deploy controller Secrets
 
-Each Composition uses a `ProviderConfig` for cloud authentication. For static
-credentials, that config points to a controller Secret. IAM `apply` creates
-the cloud identity and saves credentials locally. Secret deployment is a
-separate step; the IAM script has no Kubernetes client or context.
-
-Set the namespace used by the ProviderConfig's Secret reference, then pipe
-the manifest to kubectl:
+`apply` saves credentials locally. Deploy them separately to the namespace
+in the ProviderConfig's Secret reference:
 
 ```bash
 set -o pipefail
@@ -137,10 +132,10 @@ bootstrap-iam.sh ovh render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```
 
-Replace `storage-cluster` with your deployment context. Rendering prints
-credentials, so keep its output out of logs. Apply the Secret in every
-namespace that needs it. The default namespace is `workspace`.
-`pipefail` makes a render failure fail the pipeline too.
+Replace `storage-cluster` with your context. The namespace defaults to
+`workspace`; set it explicitly for each deployment. Apply the Secret in every
+namespace that needs it. Keep rendered credentials out of logs.
+`pipefail` also fails the pipeline if rendering fails.
 
 Use the matching backend and `CROSSPLANE_<BACKEND>_NAMESPACE` variable:
 
@@ -289,15 +284,16 @@ containers and its own EC2/S3 credentials within each project.
 After another project is active, rerun apply to include it:
 
 ```bash
+set -o pipefail
 bootstrap-iam.sh cloudferro apply
+bootstrap-iam.sh cloudferro verify
 export CROSSPLANE_CLOUDFERRO_NAMESPACE=workspace
 bootstrap-iam.sh cloudferro render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```
 
-This reuses the controller and password. It adds grants and saves the selected
-project IDs; it does not revoke earlier grants. There is no separate project
-registration command.
+This reuses the controller and password, adds grants, and saves the selected
+project IDs. Earlier grants remain.
 
 Each `cloudferro-project-<project-id>` Secret contains the controller identity
 with one project scope. Create its OpenStack ProviderConfig and project

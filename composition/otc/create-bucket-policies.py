@@ -73,7 +73,7 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
 
     grantee_ids = defaultdict(set)
     observers = (
-        to_dict(req.context).get("storages.pkg.internal/otc-grantee-users") or {}
+        to_dict(req.context).get("storages.versioneer.at/otc-grantee-users") or {}
     )
     for grantee, keys in observers.items():
         for key in keys:

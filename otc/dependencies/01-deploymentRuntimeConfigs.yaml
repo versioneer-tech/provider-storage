@@ -23,7 +23,6 @@ spec:
           containers:
           - name: package-runtime
             args:
-            - --debug
             - --poll=1m
             resources:
               requests:

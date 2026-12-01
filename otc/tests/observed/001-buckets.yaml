@@ -11,12 +11,12 @@ metadata:
   name: user-s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 status:
   atProvider:
     id: owner-user-id-joe-1
@@ -32,12 +32,12 @@ metadata:
   name: observe-user-s-jeff
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 status:
   atProvider:
     id: grantee-user-id-jeff

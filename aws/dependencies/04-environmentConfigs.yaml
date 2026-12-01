@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-aws
   labels:
-    storages.pkg.internal/name: storage-aws
+    storages.versioneer.at/name: storage-aws
 data:
   storage:
     iam:

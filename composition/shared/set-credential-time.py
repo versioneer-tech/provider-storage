@@ -12,8 +12,8 @@ from composition.helpers import rollover_suffixes, to_dict
 def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     xr = to_dict(req.observed.composite.resource)
     context = to_dict(req.context)
-    time_key = "storages.pkg.internal/credential-time"
-    generations_key = "storages.pkg.internal/credential-generations"
+    time_key = "storages.versioneer.at/credential-time"
+    generations_key = "storages.versioneer.at/credential-generations"
     timestamp = context.get(time_key) or datetime.now(timezone.utc).isoformat()
     suffixes = context.get(generations_key) or rollover_suffixes(
         xr.get("spec") or {}, datetime.fromisoformat(timestamp)

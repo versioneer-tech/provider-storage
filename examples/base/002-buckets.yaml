@@ -1,12 +1,12 @@
 # Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
 # SPDX-License-Identifier: Apache-2.0
 
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-jeff
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   principal: s-jeff
   credentialsRollover:

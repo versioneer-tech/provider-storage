@@ -32,7 +32,7 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
                     "metadata": {
                         "name": bucket,
                         "annotations": {
-                            "storages.pkg.internal/discoverable": discoverable
+                            "storages.versioneer.at/discoverable": discoverable
                         },
                     },
                     "spec": {

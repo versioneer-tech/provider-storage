@@ -180,7 +180,7 @@ def main():
         print(
             "Stale Compositions: "
             + ", ".join(stale)
-            + ". Run python3 scripts/build-composition.py.",
+            + ". Run uv run --locked python scripts/build-composition.py.",
             file=sys.stderr,
         )
         return 1

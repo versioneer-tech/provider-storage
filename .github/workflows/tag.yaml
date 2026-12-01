@@ -5,10 +5,17 @@ name: Publish Provider Storage
 on:
   push:
     tags:
-      - "[0-9]+.[0-9]+.[0-9]+"                 # 1.2.3
-      - "[0-9]+.[0-9]+.[0-9]+-alpha.[0-9]+"  # 1.2.3-alpha.1
-      - "[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"   # 1.2.3-beta.1
-      - "[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"     # 1.2.3-rc.1
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-alpha.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-storage-publication
+  cancel-in-progress: false
 
 jobs:
   verify_release_commit:
@@ -18,129 +25,142 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Checkout release commit
-        uses: actions/checkout@v7
-
-      - name: Verify full main-branch tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up uv project
+        uses: ./.github/actions/setup-uv
+        with:
+          groups: ""
+      - name: Require full tests on the protected default branch
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          release_commit="$(git rev-parse HEAD)"
-          workflow_runs="$(
-            curl --fail --silent --show-error --location --get \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer ${GH_TOKEN}" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              --data-urlencode "branch=main" \
-              --data-urlencode "head_sha=${release_commit}" \
-              --data-urlencode "status=success" \
-              --data-urlencode "per_page=100" \
-              "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/pr.yaml/runs"
-          )"
-          while IFS= read -r run_id; do
-            jobs="$(
-              curl --fail --silent --show-error --location \
-                --header "Accept: application/vnd.github+json" \
-                --header "Authorization: Bearer ${GH_TOKEN}" \
-                --header "X-GitHub-Api-Version: 2022-11-28" \
-                "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100"
-            )"
-            if jq -e '
-              .jobs as $jobs |
-              all(["Composition (minio)", "Composition (aws)", "Composition (otc)",
-                   "Composition (ovh)", "Composition (cloudferro)", "MinIO integration"][];
-                  . as $name | any($jobs[]; .name == $name and .conclusion == "success"))
-            ' <<<"${jobs}" >/dev/null; then
-              exit 0
-            fi
-          done < <(jq -r --arg commit "${release_commit}" '
-            .workflow_runs[] | select(.head_sha == $commit and .head_branch == "main"
-              and (.event == "push" or .event == "workflow_dispatch")) | .id
-          ' <<<"${workflow_runs}")
-          printf 'Release commit %s needs a full successful Tests run on main.\n' \
-            "${release_commit}" >&2
-          printf 'For a documentation-only commit, run Tests manually on main.\n' >&2
-          exit 1
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py qualify --tag "$GITHUB_REF_NAME" --repository "$GITHUB_REPOSITORY" --commit "$(git rev-parse HEAD)"
 
-  build_and_publish_configuration_packages:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  build_candidate:
     needs: verify_release_commit
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [api, minio, aws, otc, ovh, cloudferro]
-    permissions:
-      contents: read
-      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      candidate_id: ${{ steps.candidate.outputs.artifact-id }}
+      reports_id: ${{ steps.reports.outputs.artifact-id }}
+    env:
+      KUBECONFIG: /tmp/provider-storage-it.kubeconfig
+      DOCKER_CONFIG: ${{ github.workspace }}/build/security-registry
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up uv project
+        uses: ./.github/actions/setup-uv
+        with:
+          groups: "tools"
+      - name: Install reviewed tools
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          python3 scripts/install-tools.py crossplane crane trivy gitleaks kind kubectl helm
+          echo "$PWD/build/tools" >> "$GITHUB_PATH"
+      - name: Build versioned package candidate
+        run: python3 scripts/security.py prepare --version "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)"
+      - name: Test saved packages with the Kind consumer
+        run: |
+          tests/integration/create-cluster.bash
+          tests/integration/deploy-providers.bash minio
+          python3 tests/integration/install-candidate.py --kubeconfig "$KUBECONFIG" --context kind-provider-storage-it
+          tests/integration/run.bash minio
+      - name: Save checked package and source inputs
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/candidate/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Scan saved artifacts
+        run: python3 scripts/security.py scan
+      - name: Show scan summary
+        if: always()
+        run: |
+          if [[ -f build/security/summary.md ]]; then
+            cat build/security/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Retain reports and CycloneDX SBOMs
+        id: reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/security/
+          retention-days: 90
+          if-no-files-found: error
 
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+  publish:
+    needs: [verify_release_commit, build_candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    env:
+      DOCKER_CONFIG: ${{ github.workspace }}/build/publication-registry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up uv project
+        uses: ./.github/actions/setup-uv
+        with:
+          groups: ""
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build_candidate.outputs.candidate_id }}
+          merge-multiple: true
+          path: build/candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build_candidate.outputs.reports_id }}
+          merge-multiple: true
+          path: build/security
+      - name: Verify saved candidate and scan records
+        run: |
+          python3 scripts/install-tools.py crane
+          python3 scripts/security.py verify
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Crossplane CLI
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --location \
-            https://raw.githubusercontent.com/crossplane/cli/v2.4.1/install.sh \
-            --output /tmp/crossplane-install.sh
-          XP_VERSION=v2.4.1 sh /tmp/crossplane-install.sh
-          sudo install crossplane /usr/local/bin/crossplane
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-
-      - name: Build and publish Configuration package
+          password: ${{ github.token }}
+      - name: Publish verified package and release assets
         env:
-          PACKAGE: ${{ matrix.package }}
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ needs.build_candidate.outputs.candidate_id }}
+          REPORTS_ID: ${{ needs.build_candidate.outputs.reports_id }}
         run: |
-          set -euo pipefail
-          python3 -m pip install -r scripts/requirements.txt
-          package_root="$(mktemp -d)"
-          cp "${PACKAGE}/crossplane.yaml" "${package_root}/"
-          if [[ "${PACKAGE}" == api ]]; then
-            cp xrd.yaml "${package_root}/"
-          else
-            python3 scripts/build-composition.py --check "${PACKAGE}"
-            cp "${PACKAGE}/composition.yaml" "${package_root}/"
-            sed -i "s/<!version!>/${GITHUB_REF_NAME}/g" "${package_root}/crossplane.yaml"
-          fi
-          crossplane xpkg build \
-            --package-root="${package_root}" \
-            --package-file="${package_root}/storage.xpkg"
-          crossplane xpkg push --package-files="${package_root}/storage.xpkg" \
-            "ghcr.io/${GITHUB_REPOSITORY,,}/${PACKAGE}:${GITHUB_REF_NAME}"
+          python3 scripts/release.py publish --repository "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
+            --commit "$(git rev-parse HEAD)" --candidate-id "$CANDIDATE_ID" --reports-id "$REPORTS_ID" --run-id "$GITHUB_RUN_ID"
 
   build_docs:
+    needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: build_and_publish_configuration_packages
     permissions:
       contents: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: docs/requirements.txt
-
-      - name: Install mkdocs dependencies
+          persist-credentials: false
+      - name: Set up uv project
+        uses: ./.github/actions/setup-uv
+        with:
+          groups: "docs"
+      - name: Install documentation tools
         run: |
-          pip install -r docs/requirements.txt
+          python3 scripts/install-tools.py crdoc
+          echo "$PWD/build/tools" >> "$GITHUB_PATH"
+
+      - name: Generate API docs
+        run: python3 scripts/build-api-docs.py
 
       - name: Replace Crossplane Configuration version with tag
         run: |
@@ -152,16 +172,23 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Publish docs to GitHub Pages (gh-pages via mike)
+      - name: Publish versioned documentation
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch origin gh-pages --depth=1 || true
-          TAG="${GITHUB_REF_NAME##*/}"
-          if [[ "${TAG}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            mike deploy -b gh-pages "${TAG}" latest --update-alias --push
+          gh auth setup-git --hostname github.com
+          git fetch origin gh-pages --depth=1
+          TAG="$GITHUB_REF_NAME"
+          newest="$(mike list --branch gh-pages --json | python3 -c '
+          import json, re, sys
+          versions = [item["version"] for item in json.load(sys.stdin)]
+          stable = [value for value in versions if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value)]
+          print(max(stable, key=lambda value: tuple(map(int, value.split(".")))) if stable else "0.0.0")')"
+          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && \
+             python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split("."))) < tuple(map(int, sys.argv[2].split("."))))' "$TAG" "$newest"; then
+            mike deploy -b gh-pages "$TAG" latest --update-alias --push
             mike set-default -b gh-pages latest --push
           else
-            mike deploy -b gh-pages "${TAG}" --push
+            mike deploy -b gh-pages "$TAG" --push
           fi

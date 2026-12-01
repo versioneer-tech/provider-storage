@@ -1,6 +1,8 @@
 # Installation
 
 Install the dependencies and configuration package for your storage backend.
+The API package defines `storages.versioneer.at`; use `versioneer.at/v1`
+for `Storage` resources.
 
 ## Namespaces
 
@@ -23,19 +25,15 @@ kubectl create namespace workspace
 
 ## Prerequisites
 
-You need:
+You need a Kubernetes cluster, `kubectl` access, and Crossplane 2.4.4 or later
+in the v2 series.
 
-- a Kubernetes cluster;
-- `kubectl` access to the cluster;
-- Crossplane 2.4.3 or later in the v2 series installed in the cluster.
-
-From this checkout, install the pinned baseline with the supplied Helm values:
+From this checkout, use Python 3 and the supplied Helm values to install the
+chart after checksum verification:
 
 ```bash
-helm repo add crossplane-stable https://charts.crossplane.io/stable
-helm repo update
-helm install crossplane crossplane-stable/crossplane \
-  --version 2.4.3 \
+python3 scripts/components.py --artifact crossplane-chart
+helm install crossplane build/components/crossplane-chart.tgz \
   --namespace crossplane \
   --create-namespace \
   --values deploy/crossplane-values.yaml
@@ -47,31 +45,25 @@ support; older providers activate all their types.
 
 ### Dependency baseline
 
-The shared versions and runtime settings follow the
-[EOEPCA deployment manifests](https://github.com/EOEPCA/eoepca-plus/tree/deploy-develop/argocd/infra/crossplane/parts).
-The backend manifests pin these versions:
+The backend manifests pin these versions and their image digests:
 
 | Component | Version | Used by |
 | --- | --- | --- |
-| Crossplane | 2.4.3 | All backends |
+| Crossplane | 2.4.4 | All backends |
 | provider-kubernetes | 1.4.1 | All backends |
 | function-python | 0.6.0 | All backends |
-| function-auto-ready | 0.7.3 | All backends |
-| function-environment-configs | 0.9.2 | All backends |
+| function-auto-ready | 0.7.5 | All backends |
+| function-environment-configs | 0.9.3 | All backends |
 | provider-minio | 0.4.5 | MinIO |
-| provider-aws-s3 | 2.7.2 | AWS, CloudFerro |
-| provider-aws-iam, provider-family-aws | 2.7.2 | AWS |
-| provider-opentelekomcloud | 1.0.0 | OTC |
+| provider-aws-s3 | 2.10.0 | AWS, CloudFerro |
+| provider-aws-iam, provider-family-aws | 2.10.0 | AWS |
+| provider-opentelekomcloud | 1.1.0 | OTC |
 | provider-ovh | 2.23.1 | OVHcloud |
-| provider-openstack | 0.10.0 | CloudFerro |
+| provider-openstack | 0.12.0 | CloudFerro |
 
-All Configuration packages require Crossplane 2.4.3 or later in the v2 series.
+All Configuration packages require Crossplane 2.4.4 or later in the v2 series.
 For an upgrade, update Crossplane first, then the shared providers, runtimes,
 and functions. Check their health before updating the backend Configurations.
-
-AWS IAM, the AWS provider family, OTC, and OVHcloud retain their existing
-pins because the EOEPCA Crossplane setup does not declare them. EOEPCA also
-installs provider-keycloak 2.24.1, which Provider Storage does not use.
 
 The Helm values disable default resource activation and configure Crossplane
 and its RBAC manager to run as non-root users with read-only root filesystems.
@@ -83,34 +75,18 @@ limit. Keep each Provider's and Function's `runtimeConfigRef` when applying
 these settings. Manage shared packages and runtime configs under one owner.
 
 The build and test workflows use Crossplane CLI 2.4.1. The CLI has a separate
-release cycle; renders and schema checks target Crossplane 2.4.3.
+release cycle; renders and schema checks target Crossplane 2.4.4.
 
 ## 1. Install backend dependencies
 
-For a cloud backend, install `bootstrap-iam.sh` and run `configure`, `apply`,
-and `verify` as described in [Cloud IAM bootstrap](cloud-iam-bootstrap.md).
-Choose where to run bootstrap: a specific host, a CI/CD pipeline, or a local
-machine.
-Compositions use a `ProviderConfig` to authenticate cloud API calls. For
-static credentials, its `credentials.secretRef` must point to a controller
-Secret. IAM `apply` creates the cloud identity and saves credentials locally.
-Run `verify` and check its result before you render and deploy the Secret.
-Then configure the ProviderConfig reference:
+For cloud backends, follow [Cloud IAM bootstrap](cloud-iam-bootstrap.md) to
+create and verify the controller identity, then
+[deploy its Secrets](cloud-iam-bootstrap.md#deploy-controller-secrets).
+IAM `apply` saves credentials locally; it does not deploy Kubernetes Secrets.
+Their name, namespace, and key must match the ProviderConfig reference.
+AWS workload identity uses external trust instead of a static Secret.
 
-```bash
-export CROSSPLANE_OVH_NAMESPACE=workspace
-bootstrap-iam.sh ovh render-secrets |
-  kubectl --context storage-cluster apply --server-side -f -
-```
-
-Replace `ovh`, its namespace variable, and `storage-cluster` for your backend
-and deployment. The Secret name, namespace, and key must match the
-ProviderConfig. See [Deploy controller Secrets](cloud-iam-bootstrap.md#deploy-controller-secrets)
-for all four backends. AWS workload identity uses external trust instead of
-a static controller Secret. CloudFerro needs a project ProviderConfig and
-EnvironmentConfig before Storage reconciliation.
-
-Follow the dependency guide for your backend to edit the manifests:
+Configure credentials, endpoints, and regions in your backend's manifests:
 
 | Backend | Dependency guide |
 | --- | --- |
@@ -135,8 +111,19 @@ The dependency manifests use the same order for every backend:
 Edit all placeholders before you apply a manifest. Apply the numbered files
 in order, then apply `functions.yaml` and `rbac.yaml`.
 
-Manage shared functions and provider-kubernetes once. Keep the ProviderConfig's
-cloud account or project consistent with the EnvironmentConfig.
+Install shared functions and provider-kubernetes once. Use the same cloud
+account or project in the ProviderConfig and EnvironmentConfig.
+
+AWS S3 and IAM use the explicitly installed AWS family provider. Keep all three
+versions consistent. CloudFerro also installs the family for its AWS S3 provider.
+The S3 and IAM manifests disable automatic dependency resolution because
+Crossplane cannot match a digest-pinned family to their version constraints.
+Apply the full provider manifest, including the family, and wait for every
+provider to become healthy.
+
+Each AWS controller has one replica. Updates use zero surge replicas to limit
+extra memory use. Reconciliation can pause until the replacement passes its
+HTTP readiness check.
 
 ### Environment settings
 
@@ -152,7 +139,7 @@ configs do not set. Missing configs are skipped. Local renders without
 `compositionRef` use the backend Composition name.
 
 The function selects configs from XR fields by matching labels. Set
-`storages.pkg.internal/name` to the config's own name and keep that label
+`storages.versioneer.at/name` to the config's own name and keep that label
 value unique. The EnvironmentConfig named `default` is read directly by
 name and does not need this label.
 For example:
@@ -163,7 +150,7 @@ kind: EnvironmentConfig
 metadata:
   name: team-storage
   labels:
-    storages.pkg.internal/name: team-storage
+    storages.versioneer.at/name: team-storage
 data:
   storage:
     providerConfigName: team-minio
@@ -191,10 +178,8 @@ explicit provider name. Its project manifests use
 
 ### Resource scope and credentials
 
-Consumer Secrets are native composed resources. A namespaced Storage can
-compose these Secrets even when its cloud provider has only cluster-scoped
-resources. Those cloud resources still need Object adapters. Crossplane
-cannot compose a cluster-scoped resource directly from a namespaced Storage.
+Crossplane composes consumer Secrets directly. Cluster-scoped cloud resources
+need provider-kubernetes Object adapters because the Storage is namespaced.
 See [Crossplane resource scope](https://docs.crossplane.io/latest/whats-new/).
 
 The provider-kubernetes runtime redacts Secret data from Object status.
@@ -247,8 +232,7 @@ package needs a separate migration before upgrade. Do not delete the XRD or
 its CRD: this can delete existing Storage resources. The ownership migration
 is not provided here.
 
-After the backend dependencies are ready, create a `Configuration` manifest.
-Use the name and package for your backend:
+After the dependencies are ready, choose the name and package for your backend:
 
 | Backend | Name | Package |
 | --- | --- | --- |
@@ -258,7 +242,7 @@ Use the name and package for your backend:
 | OVHcloud | `storage-ovh` | `ghcr.io/versioneer-tech/provider-storage/ovh:<!version!>` |
 | CloudFerro | `storage-cloudferro` | `ghcr.io/versioneer-tech/provider-storage/cloudferro:<!version!>` |
 
-Use the selected values in this manifest:
+Set them in `configuration.yaml`, replacing `<!version!>` with your release:
 
 ```yaml
 apiVersion: pkg.crossplane.io/v1
@@ -269,16 +253,10 @@ spec:
   package: <package>
 ```
 
-Replace the placeholders with values from the table and your package
-version. Save the manifest as `configuration.yaml`, then apply it:
+Apply it and check package health:
 
 ```bash
 kubectl apply -f configuration.yaml
-```
-
-Check that the configuration, providers, and functions are healthy:
-
-```bash
 kubectl get configurations,providers,functions
 ```
 
@@ -295,6 +273,9 @@ Check that the Storage becomes ready and that its
 consumer credentials permit the expected S3 operations. See
 [Use Storage](usage_concepts.md) for backend selection, credential rollover,
 lifecycle rules, and verification commands.
+
+Check native managed resources for both `Ready=True` and `Synced=True`.
+A ready Storage can still contain a resource with a reconciliation error.
 
 For cloud backends, keep the project, endpoint, and region in the
 EnvironmentConfig consistent with the settings saved by `bootstrap-iam.sh`.

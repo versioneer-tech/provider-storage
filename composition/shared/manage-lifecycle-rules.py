@@ -188,7 +188,7 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
         force_path_style = "true"
     if force_path_style not in (None, ""):
         force_path_style = str(force_path_style)
-    image = "rclone/rclone:1.75.1"
+    image = "rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466"
     for package in env.get("packages") or []:
         if (package.get("name") or "").strip() != "rclone":
             continue
@@ -308,7 +308,7 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
                     "namespace": ns,
                     "labels": {
                         "app.kubernetes.io/name": "storage-lifecycle",
-                        "storages.pkg.internal/principal": principal,
+                        "storages.versioneer.at/principal": principal,
                     },
                 },
                 "spec": {

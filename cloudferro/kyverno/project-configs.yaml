@@ -70,7 +70,7 @@ spec:
         data:
           metadata:
             labels:
-              storages.pkg.internal/name: "storage-cloudferro-{{ projectId }}"
+              storages.versioneer.at/name: "storage-cloudferro-{{ projectId }}"
           data:
             storage:
               projectId: "{{ projectId }}"

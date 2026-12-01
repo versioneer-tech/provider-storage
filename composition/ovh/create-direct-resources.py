@@ -83,10 +83,10 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     response.require_resources(
         rsp,
         name="peer-storages",
-        api_version="pkg.internal/v1beta1",
+        api_version="versioneer.at/v1",
         kind="Storage",
         namespace=namespace,
-        match_labels={"storages.pkg.internal/discoverable": "true"},
+        match_labels={"storages.versioneer.at/discoverable": "true"},
     )
     peers = request.get_required_resources(req, "peer-storages") or []
     observed = req.observed.resources

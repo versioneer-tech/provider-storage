@@ -8,8 +8,8 @@ resources:
   - ../../base
 patches:
   - target:
-      group: pkg.internal
-      version: v1beta1
+      group: versioneer.at
+      version: v1
       kind: Storage
     patch: |
       - op: add

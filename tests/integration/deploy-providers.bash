@@ -13,12 +13,14 @@ backend="$(selected_backend "${1:-}" "$0")"
 install_crossplane() {
   require_command helm
   log "Installing Crossplane ${CROSSPLANE_VERSION}"
-  helm repo add crossplane-stable https://charts.crossplane.io/stable --force-update
-  helm repo update crossplane-stable
-  helm upgrade --install crossplane crossplane-stable/crossplane \
+  local chart image
+  chart="$("${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/components.py" --artifact crossplane-chart)"
+  image="$("${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/components.py" --image xpkg.crossplane.io/crossplane/crossplane)"
+  helm upgrade --install crossplane "${chart}" \
     --kube-context "${KUBECTL_CONTEXT}" \
     --namespace "${CROSSPLANE_NAMESPACE}" \
-    --version "${CROSSPLANE_VERSION}" \
+    --set-string "image.repository=xpkg.crossplane.io/crossplane/crossplane" \
+    --set-string "image.tag=${image#xpkg.crossplane.io/crossplane/crossplane:}" \
     --values "${REPO_ROOT}/deploy/crossplane-values.yaml" \
     --wait \
     --timeout 10m
@@ -26,7 +28,8 @@ install_crossplane() {
 
 install_common_api() {
   kube apply -f "${REPO_ROOT}/xrd.yaml"
-  kube wait crd/storages.pkg.internal --for=condition=Established --timeout=2m
+  kube wait crd/storages.versioneer.at --for=create --timeout=2m
+  kube wait crd/storages.versioneer.at --for=condition=Established --timeout=2m
 }
 
 install_dependencies() {
@@ -37,14 +40,11 @@ install_dependencies() {
   kube apply -f "${REPO_ROOT}/${backend}/dependencies/functions.yaml"
   kube apply -f "${REPO_ROOT}/${backend}/dependencies/rbac.yaml"
 
-  kube wait provider.pkg.crossplane.io/provider-kubernetes \
-    --for=condition=Healthy --timeout=10m
-  kube wait function.pkg.crossplane.io/crossplane-contrib-function-python \
-    --for=condition=Healthy --timeout=10m
-  kube wait function.pkg.crossplane.io/crossplane-contrib-function-auto-ready \
-    --for=condition=Healthy --timeout=10m
-  kube wait function.pkg.crossplane.io/function-environment-configs \
-    --for=condition=Healthy --timeout=10m
+  "${PROVIDER_STORAGE_PYTHON:-python3}" "${INTEGRATION_DIR}/packages.py" \
+    --context "${KUBECTL_CONTEXT}" \
+    "${REPO_ROOT}/${backend}/dependencies/02-providers.yaml" \
+    "${REPO_ROOT}/${backend}/dependencies/functions.yaml"
+
 }
 
 preflight_minio() {
@@ -123,8 +123,6 @@ install_minio() {
     return 1
   fi
   install_dependencies minio
-  kube wait provider.pkg.crossplane.io/provider-minio \
-    --for=condition=Healthy --timeout=10m
   apply_template \
     "${MANIFEST_DIR}/provider-configs/minio.yaml" \
     INTEGRATION_NAMESPACE "${INTEGRATION_NAMESPACE}"
@@ -135,12 +133,6 @@ install_minio() {
 install_aws() {
   log "Deploying AWS providers"
   install_dependencies aws
-  kube wait provider.pkg.crossplane.io/provider-aws-s3 \
-    --for=condition=Healthy --timeout=10m
-  kube wait provider.pkg.crossplane.io/provider-aws-iam \
-    --for=condition=Healthy --timeout=10m
-  kube wait provider.pkg.crossplane.io/upbound-provider-family-aws \
-    --for=condition=Healthy --timeout=10m
   apply_template \
     "${MANIFEST_DIR}/provider-configs/aws.yaml" \
     INTEGRATION_NAMESPACE "${INTEGRATION_NAMESPACE}" \
@@ -154,8 +146,6 @@ install_aws() {
 install_otc() {
   log "Deploying OTC providers"
   install_dependencies otc
-  kube wait provider.pkg.crossplane.io/provider-otc \
-    --for=condition=Healthy --timeout=10m
   apply_template \
     "${MANIFEST_DIR}/provider-configs/otc.yaml" \
     INTEGRATION_NAMESPACE "${INTEGRATION_NAMESPACE}"
@@ -171,8 +161,6 @@ install_ovh() {
   region="$(ovh_storage_region)"
   log "Deploying OVHcloud providers"
   install_dependencies ovh
-  kube wait provider.pkg.crossplane.io/provider-ovh \
-    --for=condition=Healthy --timeout=10m
   apply_template \
     "${MANIFEST_DIR}/provider-configs/ovh.yaml" \
     INTEGRATION_NAMESPACE "${INTEGRATION_NAMESPACE}"
@@ -188,8 +176,6 @@ install_cloudferro() {
   local project_id
   log "Deploying shared CloudFerro providers"
   install_dependencies cloudferro
-  kube wait provider.pkg.crossplane.io/provider-openstack \
-    --for=condition=Healthy --timeout=10m
   for project_id in \
     "${CROSSPLANE_CLOUDFERRO_PROJECT_ID}" \
     "${CROSSPLANE_CLOUDFERRO_IT2_PROJECT_ID}"; do
@@ -207,6 +193,7 @@ install_cloudferro() {
 main() {
   require_cluster
   "preflight_${backend}"
+  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/provider-dependencies.py" --backends "${backend}"
 
   kube apply -f "${MANIFEST_DIR}/namespaces.yaml"
   install_crossplane

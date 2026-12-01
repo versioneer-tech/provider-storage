@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-otc
   labels:
-    storages.pkg.internal/name: storage-otc
+    storages.versioneer.at/name: storage-otc
 data:
   storage:
     endpoint: __OTC_ENDPOINT__

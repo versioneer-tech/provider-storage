@@ -6,7 +6,7 @@ kind: Provider
 metadata:
   name: provider-ovh
 spec:
-  package: xpkg.upbound.io/edixos/provider-ovh:v2.23.1
+  package: xpkg.upbound.io/edixos/provider-ovh:v2.23.1@sha256:653ecbac4e9ef75290754bcfe7d216beb7da0708a6e87de2c89e02e3479b4845
   runtimeConfigRef:
     name: provider-ovh
 ---
@@ -15,6 +15,6 @@ kind: Provider
 metadata:
   name: provider-kubernetes
 spec:
-  package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.4.1
+  package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.4.1@sha256:19bac959b88d49fee4f1b2cc76a085210a4663aff04a9d1a307ac7339e2ae82a
   runtimeConfigRef:
     name: provider-kubernetes

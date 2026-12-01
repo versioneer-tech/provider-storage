@@ -51,7 +51,7 @@ owner's grant selects `ReadOnly`, `WriteOnly`, `ReadWrite`, or `None`. The
 
 | Backend | Request pending, with no owner grant | Owner grants access | Owner sets `None` or removes the grant |
 | --- | --- | --- | --- |
-| MinIO | The request adds no policy name to the requester's `User`. | The owner creates a named grant `Policy`; the requester lists that policy on each retained `User`. | The requester stops listing the policy. With `None`, the owner's named policy has no allow statements. |
+| MinIO | The request adds no policy name to the requester's `User`. | The owner creates a named grant `Policy`; the requester lists that policy on each retained `User`. | The requester stops listing the policy, and the owner omits the grant policy. |
 | AWS | The request creates no `UserPolicyAttachment` for the target bucket. | The owner creates an IAM grant `Policy`; the requester attaches it to each retained IAM `User`. | The requester has no attachment. With `None`, the owner omits the grant policy. |
 | OTC | The request field does not change the generated policy. | The owner's grant adds allow statements for the observed grantee ID to the bucket's `BucketPolicy`, even if the grantee did not record a request. | The bucket policy has no allow statements for that grantee. `None` does not add an explicit deny. |
 | OVHcloud | Each retained requester's `S3Policy` gets an explicit deny for the requested bucket. | The policy replaces that deny with allow statements for the granted actions. | While the request remains, the policy contains an explicit deny for that bucket. |

@@ -3,12 +3,12 @@
 
 # Jeff creates two buckets in another CloudFerro project and grants Joe's
 # project ReadOnly access to the shared bucket.
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-jeff
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   environmentName: storage-cloudferro-fedcba9876543210fedcba9876543210
   crossplane:

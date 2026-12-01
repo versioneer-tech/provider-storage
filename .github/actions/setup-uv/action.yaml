@@ -1,0 +1,31 @@
+# Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
+# SPDX-License-Identifier: Apache-2.0
+
+name: Set up uv project
+description: Install the pinned uv binary and locked Python dependencies.
+inputs:
+  groups:
+    description: Dependency groups separated by spaces; empty installs base dependencies.
+    default: docs tools test
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version-file: .python-version
+    - name: Install uv and sync locked dependencies
+      shell: bash
+      env:
+        DEPENDENCY_GROUPS: ${{ inputs.groups }}
+      run: |
+        set -euo pipefail
+        python3 scripts/install-tools.py uv
+        groups=()
+        read -r -a groups <<< "$DEPENDENCY_GROUPS"
+        arguments=()
+        for group in "${groups[@]}"; do
+          arguments+=(--group "$group")
+        done
+        build/tools/uv sync --locked --no-default-groups "${arguments[@]}"
+        echo "$PWD/build/tools" >> "$GITHUB_PATH"
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

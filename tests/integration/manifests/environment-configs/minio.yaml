@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-minio
   labels:
-    storages.pkg.internal/name: storage-minio
+    storages.versioneer.at/name: storage-minio
 data:
   storage:
     endpoint: http://default-hl.minio:9000

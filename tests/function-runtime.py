@@ -48,8 +48,8 @@ with grpc.insecure_channel('localhost:9443') as channel, grpc.insecure_channel('
                     'endpoint': 'https://s3.example.test',
                     'projectId': '0123456789abcdef0123456789abcdef',
                     'providerConfigName': 'test-project-provider'},
-                }, 'storages.pkg.internal/credential-time': '2026-11-13T12:00:00+00:00',
-                   'storages.pkg.internal/credential-generations': ['']})
+                }, 'storages.versioneer.at/credential-time': '2026-11-13T12:00:00+00:00',
+                   'storages.versioneer.at/credential-generations': ['']})
                 if override is not None:
                     req.context['apiextensions.crossplane.io/environment']['storage'].update(
                         {'responseTTL': override[0]})

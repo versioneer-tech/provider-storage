@@ -9,7 +9,7 @@ Run this from the repository root. Use the pull request base commit when it
 is known, or the target branch:
 
 ```bash
-python3 scripts/ci-checks.py --base main
+uv run --locked python scripts/ci-checks.py --base main
 ```
 
 [GitHub Actions](../.github/workflows/pr.yaml) defines the required checks.
@@ -17,42 +17,21 @@ Without `--head`, the comparison includes committed, staged, unstaged, and
 untracked changes. Use `--head` to compare two commits. Missing refs and empty
 comparisons select full checks. Manual CI runs use the full suite.
 
-For `docs_only=true`, run:
-
-```bash
-python3 -m pip install -r docs/requirements.txt pre-commit
-python3 tests/ci-checks.py
-mkdocs build --strict --site-dir /tmp/provider-storage-docs
-pre-commit run --all-files
-git diff --check
-```
-
-For `docs_only=false`, also run the full unit suite and the applicable
-[integration tests](integration/README.md). CI runs the MinIO integration;
-cloud integrations need operator bootstrap and credentials.
-
-Release tags require a full successful Tests run on the same `main` commit.
-If its push changed only documentation, run Tests manually on `main` before
-publishing.
+Use the [local commands](../README.md#checks). For `docs_only=true`, run file
+and documentation checks. Otherwise add full units and applicable integration
+profiles. CI runs MinIO; cloud profiles need operator bootstrap and credentials.
+The [security policy](../SECURITY.md) defines candidate and release gates.
 
 ## Unit suite
 
-Install Docker, the Crossplane CLI, dyff, yq, jq, Python, and pre-commit.
-CI uses Crossplane CLI 2.4.1. Renders and schema checks target Crossplane
-2.4.3 and use the provider and function packages in each backend's dependency
-manifests. See the [dependency baseline](../docs/how-to-guides/installation.md#dependency-baseline).
-Start Docker, then build and test:
+Use the [development setup](../README.md#setup). Renders and schemas use the
+locked Crossplane runtime and backend provider/function images. Full units
+also check security policy and release selection, and scan test dependencies.
 
-```bash
-python3 -m pip install -r scripts/requirements.txt
-python3 scripts/build-composition.py
-docker ps
-tests/unit.bash
-```
-
-The suite checks all five backends. Pass backend names, such as
-`tests/unit.bash minio aws`, to investigate a failure. Run all backends before
-completion.
+The suite checks all five backends. To investigate a failure, pass backend
+names: `uv run --locked bash tests/unit.bash minio aws`. Runtime changes need
+the full suite. Renders share temporary function containers and a Docker
+network, removed on exit.
 
 | Check | Purpose |
 | --- | --- |
@@ -61,6 +40,7 @@ completion.
 | [Render and schema checks](unit.bash) | Bucket, access, credential, and lifecycle resources match expected output and provider schemas. |
 | [CloudFerro](cloudferro.py) | External project ProviderConfig selection, cross-project grants, AWS profile wiring, and deletion dependencies. |
 | [IAM bootstrap](bootstrap-iam.py) | Configuration, provider Secret formats, permission scope, credential reuse, and rotation recovery. |
+| [Provider dependencies](../scripts/provider-dependencies.py) | Explicit provider versions satisfy the dependency metadata in their immutable packages. |
 | [Access checks](integration/access-checks.py) | Owner and requester inputs match the access matrix; only the requested operation's AccessDenied satisfies a negative probe. |
 
 Function checks use the pinned SDK and function containers. Render and schema
@@ -88,5 +68,5 @@ in each directory. Expected renders are in `<backend>/tests/expected/`;
 
 Review render differences and update only fixtures affected by an intended
 behavior change. Credential generation dates are normalized before comparison.
-Crossplane packages and schemas use `~/.cache/provider-storage/crossplane`;
+Crossplane packages and schemas use `build/crossplane-cache`;
 `PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR` can select another absolute path.

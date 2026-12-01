@@ -1,6 +1,9 @@
 # Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
 # SPDX-License-Identifier: Apache-2.0
 
+image:
+  repository: xpkg.crossplane.io/crossplane/crossplane
+  tag: v2.4.4@sha256:977e970f36e5dea594a4d1a92ac0e3a917c6fd7c46c055921c67aa50e5911971
 provider:
   defaultActivations: []
 securityContextCrossplane:

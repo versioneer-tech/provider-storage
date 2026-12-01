@@ -10,16 +10,28 @@ if (($#)); then
 else
   BACKENDS=(minio aws otc ovh cloudferro)
 fi
+"${PROVIDER_STORAGE_PYTHON:-python3}" -m unittest discover -s "${REPO_ROOT}/tests" -p 'test_*.py'
+"${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/provider-dependencies.py"
+"${REPO_ROOT}/tests/dependencies.bash"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
-: "${CROSSPLANE_VERSION:=v2.4.3}"
-if [[ -z "${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR:-}" ]]; then
-  [[ "${HOME:-}" == /* ]] || {
-    printf 'HOME must be an absolute path for the default Crossplane cache.\n' >&2
-    exit 1
-  }
-  PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR="${HOME}/.cache/provider-storage/crossplane"
-fi
+RENDER_NETWORK="provider-storage-render-${TMP_DIR##*/}"
+RENDER_NETWORK_CREATED=0
+cleanup() {
+  if [[ "${RENDER_NETWORK_CREATED}" == 1 && -f "${TMP_DIR}/containers" ]]; then
+    while IFS= read -r name; do
+      docker rm -f "${name}" >/dev/null 2>&1 || true
+    done <"${TMP_DIR}/containers"
+  fi
+  if [[ "${RENDER_NETWORK_CREATED}" == 1 ]]; then
+    docker network rm "${RENDER_NETWORK}" >/dev/null 2>&1 || true
+  fi
+  rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+CROSSPLANE_IMAGE="$("${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/components.py" --image xpkg.crossplane.io/crossplane/crossplane)"
+: "${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR:=${REPO_ROOT}/build/crossplane-cache}"
 [[ "${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR}" == /* ]] || {
   printf 'PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR must be an absolute path.\n' >&2
   exit 1
@@ -39,10 +51,41 @@ render() {
   shift 2
   crossplane render "${source}" \
     "${REPO_ROOT}/${backend}/composition.yaml" \
-    "${REPO_ROOT}/${backend}/dependencies/functions.yaml" \
+    "${TMP_DIR}/functions/${backend}.yaml" \
     --cache-dir="${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR}" \
     --xrd="${REPO_ROOT}/xrd.yaml" \
-    --crossplane-version="${CROSSPLANE_VERSION}" --timeout=5m -x "$@"
+    --crossplane-image "${CROSSPLANE_IMAGE}" \
+    --crossplane-docker-network "${RENDER_NETWORK}" --timeout=5m -x "$@"
+}
+
+prepare_render_runtime() {
+  "${PROVIDER_STORAGE_PYTHON:-python3}" - "${REPO_ROOT}" "${TMP_DIR}" "${RENDER_NETWORK}" <<'PY'
+from pathlib import Path
+import sys
+import yaml
+root, work = map(Path, sys.argv[1:3])
+network = sys.argv[3]
+(work / 'functions').mkdir()
+names = set()
+for backend in ('minio', 'aws', 'otc', 'ovh', 'cloudferro'):
+    documents = list(yaml.safe_load_all((root / backend / 'dependencies/functions.yaml').read_text()))
+    for item in documents:
+        if not item:
+            continue
+        name = network + '-' + item['spec']['package'].split(':')[-1][:12]
+        names.add(name)
+        item['metadata'].setdefault('annotations', {}).update({
+            'render.crossplane.io/runtime-docker-cleanup': 'Orphan',
+            'render.crossplane.io/runtime-docker-name': name,
+            'render.crossplane.io/runtime-docker-network': network,
+            'render.crossplane.io/runtime-docker-pull-policy': 'IfNotPresent',
+        })
+    (work / 'functions' / (backend + '.yaml')).write_text(yaml.safe_dump_all(documents, sort_keys=False))
+(work / 'containers').write_text('\n'.join(sorted(names)) + '\n')
+PY
+  docker network create --label versioneer.at/project=provider-storage \
+    --label versioneer.at/purpose=unit-render "${RENDER_NETWORK}" >/dev/null
+  RENDER_NETWORK_CREATED=1
 }
 
 validate_shell_syntax() {
@@ -134,7 +177,7 @@ validate_schemas() {
     "${REPO_ROOT}/xrd.yaml,${REPO_ROOT}/${backend}/dependencies/02-providers.yaml" \
     "${extensions}" \
     --cache-dir "${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR}" \
-    --crossplane-image "xpkg.crossplane.io/crossplane/crossplane:${CROSSPLANE_VERSION}" \
+    --crossplane-image "${CROSSPLANE_IMAGE}" \
     --error-on-missing-schemas \
     --skip-success-results
 }
@@ -286,6 +329,7 @@ main() {
   require_command dyff
   require_command yq
   require_command jq
+  prepare_render_runtime
 
   "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/build-composition.py" --check
   "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/tests/function-runtime.py" "${BACKENDS[@]}"

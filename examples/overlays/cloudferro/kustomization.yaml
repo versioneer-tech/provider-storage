@@ -10,8 +10,8 @@ resources:
   - ../../base
 patches:
   - target:
-      group: pkg.internal
-      version: v1beta1
+      group: versioneer.at
+      version: v1
       kind: Storage
     patch: |
       - op: add
@@ -23,8 +23,8 @@ patches:
       - op: remove
         path: /spec/bucketAccessRequests
   - target:
-      group: pkg.internal
-      version: v1beta1
+      group: versioneer.at
+      version: v1
       kind: Storage
       name: s-jane
     patch: |
@@ -32,8 +32,8 @@ patches:
         path: /spec/environmentName
         value: storage-cloudferro-0123456789abcdef0123456789abcdef
   - target:
-      group: pkg.internal
-      version: v1beta1
+      group: versioneer.at
+      version: v1
       kind: Storage
       name: s-joe
     patch: |
@@ -43,8 +43,8 @@ patches:
       - op: remove
         path: /spec/bucketAccessGrants
   - target:
-      group: pkg.internal
-      version: v1beta1
+      group: versioneer.at
+      version: v1
       kind: Storage
       name: s-jeff
     patch: |
@@ -56,8 +56,8 @@ patches:
       - op: remove
         path: /spec/buckets/1
   - target:
-      group: pkg.internal
-      version: v1beta1
+      group: versioneer.at
+      version: v1
       kind: Storage
       name: s-john
     patch: |

@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-ovh
   labels:
-    storages.pkg.internal/name: storage-ovh
+    storages.versioneer.at/name: storage-ovh
 data:
   storage:
     endpoint: https://s3.de.io.cloud.ovh.net

@@ -54,10 +54,9 @@ def _raw_policy(bucket, perm):
                 "Resource": [f"arn:aws:s3:::{bucket}/*"],
             },
         ]
-    elif p == "none":
-        stmt = []
     else:
-        stmt = []
+        # MinIO rejects policies without statements.
+        return None
     return json.dumps({"Version": "2012-10-17", "Statement": stmt}, indent=2)
 
 
@@ -75,6 +74,8 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
             continue
 
         raw = _raw_policy(bucket, perm)
+        if raw is None:
+            continue
         polname = f"provider-storage.{grantee}.{bucket}"
         key = f"policy-{grantee}-{bucket}"
         rsp.desired.resources[key].resource.update(

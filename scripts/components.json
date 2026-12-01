@@ -1,0 +1,31 @@
+{
+  "artifacts": {
+    "crossplane-chart": {
+      "filename": "crossplane-chart.tgz",
+      "sha256": "629e0a22e41e94a2c117a1ca68ff75afbc3b2b5be64aae850fac35647f8e6bba",
+      "url": "https://charts.crossplane.io/stable/crossplane-2.4.4.tgz"
+    }
+  },
+  "images": {
+    "cgr.dev/chainguard/minio:latest": "cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4",
+    "kindest/node:v1.37.0": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5",
+    "public.ecr.aws/lambda/python:3.13": "public.ecr.aws/lambda/python:3.13@sha256:4cac7d0b1755f3a217b2a156c9ccb752ef31fd49ae56539a11bba4e398f1accb",
+    "rclone/rclone:1.76.0": "rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466",
+    "xpkg.crossplane.io/crossplane-contrib/function-auto-ready:v0.7.5": "xpkg.crossplane.io/crossplane-contrib/function-auto-ready:v0.7.5@sha256:28feeeb3309b63657bb37b1de32956ebf963f44d3bc71a0ce7d042b4a127ec6b",
+    "xpkg.crossplane.io/crossplane-contrib/function-environment-configs:v0.9.3": "xpkg.crossplane.io/crossplane-contrib/function-environment-configs:v0.9.3@sha256:f293b6fd36115c1c5fa372e732998efd7dac8126b8917d4f67c639689770c6c2",
+    "xpkg.crossplane.io/crossplane-contrib/function-python:v0.6.0": "xpkg.crossplane.io/crossplane-contrib/function-python:v0.6.0@sha256:d3fb5398756a87fb29b832eae52b9ad021797b3e021298b9b42ba3d6f3550fe0",
+    "xpkg.crossplane.io/crossplane/crossplane:v2.4.4": "xpkg.crossplane.io/crossplane/crossplane:v2.4.4@sha256:977e970f36e5dea594a4d1a92ac0e3a917c6fd7c46c055921c67aa50e5911971",
+    "xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.4.1": "xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.4.1@sha256:19bac959b88d49fee4f1b2cc76a085210a4663aff04a9d1a307ac7339e2ae82a",
+    "xpkg.upbound.io/crossplane-contrib/provider-openstack:v0.12.0": "xpkg.upbound.io/crossplane-contrib/provider-openstack:v0.12.0@sha256:a2cf7da2d3da4a36eec5b0aeec07e1c2d9e2f09d0e2d60ad5de40635aea48ab7",
+    "xpkg.upbound.io/edixos/provider-ovh:v2.23.1": "xpkg.upbound.io/edixos/provider-ovh:v2.23.1@sha256:653ecbac4e9ef75290754bcfe7d216beb7da0708a6e87de2c89e02e3479b4845",
+    "xpkg.upbound.io/opentelekomcloud/provider-opentelekomcloud:v1.1.0": "xpkg.upbound.io/opentelekomcloud/provider-opentelekomcloud:v1.1.0@sha256:6f2aa63b493abe2a78a50aa36dba4540be5ebe072efa23b8cddbf1b94f9e3599",
+    "xpkg.upbound.io/upbound/provider-aws-iam:v2.10.0": "xpkg.upbound.io/upbound/provider-aws-iam:v2.10.0@sha256:b41cd12b63161fb444def8dad51a3991ab578354fcf1270ee55ab79def6588b1",
+    "xpkg.upbound.io/upbound/provider-aws-s3:v2.10.0": "xpkg.upbound.io/upbound/provider-aws-s3:v2.10.0@sha256:d4f6fc2326d5f08b0b69ac9bce0f21b369af84a81a05097f4f8ecb8fbcd6bdac",
+    "xpkg.upbound.io/upbound/provider-family-aws:v2.10.0": "xpkg.upbound.io/upbound/provider-family-aws:v2.10.0@sha256:760bf7ebcab50dc1ffa3260c21a37e3be19215310db70f4e4592312c217440f9",
+    "xpkg.upbound.io/vshn/provider-minio:v0.4.5": "xpkg.upbound.io/vshn/provider-minio:v0.4.5@sha256:7af4d9157ece100c28767942a1b61445b56cbb071abd71033a4c5947335ffff7"
+  },
+  "runtimeImages": [
+    "xpkg.crossplane.io/crossplane/crossplane:v2.4.4"
+  ],
+  "schema": 1
+}

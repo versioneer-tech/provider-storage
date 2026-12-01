@@ -15,11 +15,11 @@ required resources.
 `kubernetes_object` builds the common provider-kubernetes envelope. Keep the
 native manifest and provider-specific settings in each backend step.
 
-Build all deployable Compositions from the repository root:
+After the [development setup](../README.md#setup), build all deployable
+Compositions from the repository root:
 
 ```bash
-python3 -m pip install -r scripts/requirements.txt
-python3 scripts/build-composition.py
+uv run --locked python scripts/build-composition.py
 ```
 
 The build embeds the steps and their imported helpers in
@@ -27,7 +27,7 @@ The build embeds the steps and their imported helpers in
 Do not edit generated files. Check them with:
 
 ```bash
-python3 scripts/build-composition.py --check
+uv run --locked python scripts/build-composition.py --check
 ```
 
 `settings.yaml` sets the Python `responseTTL` default to `1m` and the

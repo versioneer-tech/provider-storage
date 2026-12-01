@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-ovh
   labels:
-    storages.pkg.internal/name: storage-ovh
+    storages.versioneer.at/name: storage-ovh
 data:
   storage:
     endpoint: https://s3.de.io.cloud.ovh.net
@@ -16,13 +16,13 @@ data:
     serviceName: "00000000000000000000000000000000"
     type: s3
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-joe
   namespace: default
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   principal: s-joe
   buckets:
@@ -33,13 +33,13 @@ spec:
       permission: None
       grantedAt: "2025-09-29T10:05:00Z"
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-jeff
   namespace: default
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   principal: s-jeff
   buckets:

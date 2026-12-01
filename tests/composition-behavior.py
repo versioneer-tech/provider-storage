@@ -58,8 +58,8 @@ def run_tests(pipelines, environment_stub):
                         "force_path_style": "true",
                     }
                 },
-                "storages.pkg.internal/credential-time": "2026-11-13T12:00:00+00:00",
-                "storages.pkg.internal/credential-generations": [""],
+                "storages.versioneer.at/credential-time": "2026-11-13T12:00:00+00:00",
+                "storages.versioneer.at/credential-generations": [""],
             }
         )
         for key, body in (previous or {}).items():
@@ -147,6 +147,78 @@ def run_tests(pipelines, environment_stub):
         return MessageToDict(rsp.desired.resources[key].resource)
 
     class CompositionTests(unittest.TestCase):
+        def test_minio_withdrawn_grant_omits_policy_and_user_attachment(self):
+            if "minio" not in pipelines:
+                self.skipTest("MinIO was not selected")
+            owner = {
+                "metadata": {"name": "test-owner", "namespace": "test-space"},
+                "spec": {"principal": "test-owner", "buckets": [{"bucketName": "test-bucket"}],
+                         "bucketAccessGrants": [{"bucketName": "test-bucket", "grantee": "test-reader",
+                                                "permission": "ReadOnly"}]},
+            }
+            key = "policy-test-reader-test-bucket"
+            policy_name = "provider-storage.test-reader.test-bucket"
+            previous = None
+            for permission in ("ReadOnly", "None"):
+                owner["spec"]["bucketAccessGrants"][0]["permission"] = permission
+                req = request("minio", previous={key: previous} if previous else None)
+                req.observed.composite.resource.Clear()
+                req.observed.composite.resource.update(owner)
+                policies = compose("minio", "create-grant-policies", req)
+                reader = request("minio")
+                reader.observed.composite.resource["spec"].update({
+                    "principal": "test-reader", "bucketAccessRequests": [{"bucketName": "test-bucket"}]})
+                reader.required_resources["peer-storages"].items.add().resource.update(owner)
+                users = compose("minio", "create-users-with-policies", reader)
+                attached = body(users, "user-test-reader")["spec"]["forProvider"]["manifest"]["spec"]["forProvider"]["policies"]
+                if permission == "ReadOnly":
+                    self.assertIn(key, policies.desired.resources)
+                    self.assertIn(policy_name, attached)
+                    previous = body(policies, key)
+                else:
+                    self.assertNotIn(key, policies.desired.resources)
+                    self.assertNotIn(policy_name, attached)
+
+        def test_peer_discovery_uses_the_current_storage_api_and_namespace(self):
+            steps = {
+                "aws": "attach-policies-to-users",
+                "cloudferro": "create-bucket-policies",
+                "minio": "create-users-with-policies",
+                "otc": "observe-grantee-users",
+                "ovh": "create-direct-resources",
+            }
+            for backend in pipelines:
+                with self.subTest(backend=backend):
+                    req = request(backend)
+                    req.observed.composite.resource["spec"].update(
+                        {
+                            "buckets": [{"bucketName": "test-bucket"}],
+                            "bucketAccessGrants": [
+                                {
+                                    "bucketName": "test-bucket",
+                                    "grantee": "test-reader",
+                                    "permission": "ReadOnly",
+                                }
+                            ],
+                        }
+                    )
+                    req.context["apiextensions.crossplane.io/environment"][
+                        "storage"
+                    ].update({"serviceName": "test-project"})
+                    rsp = compose(backend, steps[backend], req)
+                    peers = [
+                        selector
+                        for selector in rsp.requirements.resources.values()
+                        if selector.kind == "Storage"
+                    ]
+                    self.assertEqual(len(peers), 1)
+                    self.assertEqual(peers[0].api_version, "versioneer.at/v1")
+                    self.assertEqual(peers[0].namespace, "test-space")
+                    self.assertEqual(
+                        dict(peers[0].match_labels.labels),
+                        {"storages.versioneer.at/discoverable": "true"},
+                    )
+
         def test_environment_layers_merge_in_order_and_allow_missing_configs(self):
             for backend in pipelines:
                 for explicit, environment_name in itertools.product(
@@ -214,7 +286,7 @@ def run_tests(pipelines, environment_stub):
                                         "metadata": {
                                             "name": name,
                                             "labels": {
-                                                "storages.pkg.internal/name": name
+                                                "storages.versioneer.at/name": name
                                             },
                                         },
                                         "data": {"storage": storage},
@@ -230,7 +302,7 @@ def run_tests(pipelines, environment_stub):
                                 "metadata": {
                                     "name": "test-unrelated",
                                     "labels": {
-                                        "storages.pkg.internal/name": "test-unrelated"
+                                        "storages.versioneer.at/name": "test-unrelated"
                                     },
                                 },
                                 "data": {"storage": {"region": "wrong-region"}},
@@ -657,7 +729,7 @@ def run_tests(pipelines, environment_stub):
 
             def prepare():
                 req.desired.Clear()
-                del req.context["storages.pkg.internal/credential-generations"]
+                del req.context["storages.versioneer.at/credential-generations"]
                 req.required_resources["grantee-storages"].Clear()
                 req.required_resources["grantee-storages"].items.add().resource.update(
                     peer
@@ -826,7 +898,7 @@ def run_tests(pipelines, environment_stub):
                     rsp = compose(backend, "set-credential-time", req, clock)
                     self.assertEqual(
                         MessageToDict(rsp.context)[
-                            "storages.pkg.internal/credential-generations"
+                            "storages.versioneer.at/credential-generations"
                         ],
                         suffixes,
                     )

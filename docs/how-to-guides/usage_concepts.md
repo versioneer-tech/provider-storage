@@ -40,7 +40,7 @@ Credentials do not rotate by default. Set `credentialsRollover.interval`
 and `maxToKeep` to retain overlapping generations. Consumers must reload
 the stable Secret before the previous generation is removed. Rotation occurs
 on reconciliation after a period boundary. See the
-[API reference](../reference-guides/api.md#credential-rollover).
+[API reference](../reference-guides/api.md#storagespeccredentialsrollover).
 
 For Secret publication and consumer reload requirements, see
 [Consumer credentials](../architecture/credential-strategy.md).

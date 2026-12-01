@@ -11,7 +11,7 @@ metadata:
     provider: otc
 spec:
   compositeTypeRef:
-    apiVersion: pkg.internal/v1beta1
+    apiVersion: versioneer.at/v1
     kind: Storage
   mode: Pipeline
   pipeline:
@@ -35,10 +35,10 @@ spec:
             maxMatch: 1
             matchLabels:
             - type: Value
-              key: storages.pkg.internal/name
+              key: storages.versioneer.at/name
               value: storage-otc
             - type: FromCompositeFieldPath
-              key: storages.pkg.internal/name
+              key: storages.versioneer.at/name
               valueFromFieldPath: spec.crossplane.compositionRef.name
               fromFieldPathPolicy: Optional
         - type: Selector
@@ -48,7 +48,7 @@ spec:
             maxMatch: 1
             matchLabels:
             - type: FromCompositeFieldPath
-              key: storages.pkg.internal/name
+              key: storages.versioneer.at/name
               valueFromFieldPath: spec.environmentName
               fromFieldPathPolicy: Optional
         - type: Selector
@@ -58,7 +58,7 @@ spec:
             maxMatch: 1
             matchLabels:
             - type: FromCompositeFieldPath
-              key: storages.pkg.internal/name
+              key: storages.versioneer.at/name
               valueFromFieldPath: metadata.name
               fromFieldPathPolicy: Optional
       ttl: 10m
@@ -157,8 +157,8 @@ spec:
                 return
             xr = to_dict(req.observed.composite.resource)
             context = to_dict(req.context)
-            time_key = "storages.pkg.internal/credential-time"
-            generations_key = "storages.pkg.internal/credential-generations"
+            time_key = "storages.versioneer.at/credential-time"
+            generations_key = "storages.versioneer.at/credential-generations"
             timestamp = context.get(time_key) or datetime.now(timezone.utc).isoformat()
             suffixes = context.get(generations_key) or rollover_suffixes(
                 xr.get("spec") or {}, datetime.fromisoformat(timestamp)
@@ -208,7 +208,7 @@ spec:
             return (storage.get("providerConfigName") or "").strip() or default
 
         def credential_suffixes(req):
-            return to_dict(req.context)["storages.pkg.internal/credential-generations"]
+            return to_dict(req.context)["storages.versioneer.at/credential-generations"]
 
         def kubernetes_object(key, namespace, manifest, *, name=None, **spec_fields):
             return {
@@ -358,7 +358,7 @@ spec:
 
         def credential_time(req):
             return datetime.fromisoformat(
-                to_dict(req.context)["storages.pkg.internal/credential-time"]
+                to_dict(req.context)["storages.versioneer.at/credential-time"]
             )
 
         def kubernetes_object(key, namespace, manifest, *, name=None, **spec_fields):
@@ -418,10 +418,10 @@ spec:
                 response.require_resources(
                     rsp,
                     name="grantee-storages",
-                    api_version="pkg.internal/v1beta1",
+                    api_version="versioneer.at/v1",
                     kind="Storage",
                     namespace=ns,
-                    match_labels={"storages.pkg.internal/discoverable": "true"},
+                    match_labels={"storages.versioneer.at/discoverable": "true"},
                 )
                 peers = request.get_required_resources(req, "grantee-storages") or []
                 if not peers:
@@ -468,7 +468,7 @@ spec:
                         )
                     )
             rsp.context.MergeFrom(
-                resource.dict_to_struct({"storages.pkg.internal/otc-grantee-users": observers})
+                resource.dict_to_struct({"storages.versioneer.at/otc-grantee-users": observers})
             )
   - step: create-buckets
     functionRef:
@@ -644,7 +644,7 @@ spec:
             return None, None
 
         def credential_suffixes(req):
-            return to_dict(req.context)["storages.pkg.internal/credential-generations"]
+            return to_dict(req.context)["storages.versioneer.at/credential-generations"]
 
         def kubernetes_object(key, namespace, manifest, *, name=None, **spec_fields):
             return {
@@ -889,7 +889,7 @@ spec:
 
             grantee_ids = defaultdict(set)
             observers = (
-                to_dict(req.context).get("storages.pkg.internal/otc-grantee-users") or {}
+                to_dict(req.context).get("storages.versioneer.at/otc-grantee-users") or {}
             )
             for grantee, keys in observers.items():
                 for key in keys:
@@ -996,7 +996,7 @@ spec:
             return False
 
         def credential_suffixes(req):
-            return to_dict(req.context)["storages.pkg.internal/credential-generations"]
+            return to_dict(req.context)["storages.versioneer.at/credential-generations"]
 
         def require_secret(req, rsp, key, name, namespace):
             response.require_resources(
@@ -1367,7 +1367,7 @@ spec:
                 force_path_style = "true"
             if force_path_style not in (None, ""):
                 force_path_style = str(force_path_style)
-            image = "rclone/rclone:1.75.1"
+            image = "rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466"
             for package in env.get("packages") or []:
                 if (package.get("name") or "").strip() != "rclone":
                     continue
@@ -1487,7 +1487,7 @@ spec:
                             "namespace": ns,
                             "labels": {
                                 "app.kubernetes.io/name": "storage-lifecycle",
-                                "storages.pkg.internal/principal": principal,
+                                "storages.versioneer.at/principal": principal,
                             },
                         },
                         "spec": {

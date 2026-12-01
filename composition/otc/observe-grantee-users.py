@@ -32,10 +32,10 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
         response.require_resources(
             rsp,
             name="grantee-storages",
-            api_version="pkg.internal/v1beta1",
+            api_version="versioneer.at/v1",
             kind="Storage",
             namespace=ns,
-            match_labels={"storages.pkg.internal/discoverable": "true"},
+            match_labels={"storages.versioneer.at/discoverable": "true"},
         )
         peers = request.get_required_resources(req, "grantee-storages") or []
         if not peers:
@@ -82,5 +82,5 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
                 )
             )
     rsp.context.MergeFrom(
-        resource.dict_to_struct({"storages.pkg.internal/otc-grantee-users": observers})
+        resource.dict_to_struct({"storages.versioneer.at/otc-grantee-users": observers})
     )

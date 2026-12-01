@@ -3,12 +3,12 @@
 
 # Joe creates one discoverable bucket in one CloudFerro project and
 # grants Jeff's project ReadWrite access.
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-joe
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   environmentName: storage-cloudferro-0123456789abcdef0123456789abcdef
   crossplane:

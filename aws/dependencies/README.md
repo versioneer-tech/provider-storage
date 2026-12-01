@@ -45,6 +45,7 @@ For `static-user`, set `CROSSPLANE_AWS_NAMESPACE` to that namespace and
 create the controller Secret:
 
 ```bash
+set -o pipefail
 bootstrap-iam.sh aws render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```

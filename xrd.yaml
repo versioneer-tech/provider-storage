@@ -4,15 +4,15 @@
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
-  name: storages.pkg.internal
+  name: storages.versioneer.at
 spec:
-  group: pkg.internal
+  group: versioneer.at
   names:
     kind: Storage
     plural: storages
   scope: Namespaced
   versions:
-    - name: v1beta1
+    - name: v1
       served: true
       referenceable: true
       schema:

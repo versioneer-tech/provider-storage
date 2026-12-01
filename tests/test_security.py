@@ -1,0 +1,251 @@
+# Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check failure boundaries in artifact policy and release selection."""
+
+from datetime import date
+import io
+import json
+from pathlib import Path
+import runpy
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+S = runpy.run_path(str(ROOT / 'scripts/security.py'))
+R = runpy.run_path(str(ROOT / 'scripts/release.py'))
+PACKAGES = runpy.run_path(str(ROOT / 'tests/integration/packages.py'))
+
+
+def report(severity='HIGH', fixed=''):
+    return {'Results': [{'Target': '/provider', 'Type': 'gobinary', 'Packages': [{'Name': 'stdlib', 'Version': 'v1.27.4'}],
+        'Vulnerabilities': [{'VulnerabilityID': 'CVE-TEST', 'PkgName': 'stdlib', 'InstalledVersion': 'v1.27.4',
+                             'Severity': severity, 'FixedVersion': fixed}]}]}
+
+
+def exceptions(value, os_info=None):
+    image = 'example.test/image@sha256:' + 'a' * 64
+    finding = value['Results'][0]['Vulnerabilities'][0]
+    return {image: {'metadata': {'image': image, 'owner': 'test-owner', 'reason': 'No patched upstream image',
+        'mitigation': 'Restrict controller access', 'accepted_on': '2026-12-01', 'expires_on': '2026-12-31'},
+        'findings': {('/provider', 'CVE-TEST', 'stdlib', 'v1.27.4', finding['Severity'], finding['FixedVersion'])},
+        'unsupported_os': os_info}}
+
+
+class PolicyTests(unittest.TestCase):
+    def test_old_ready_pod_does_not_complete_a_runtime_rollout(self):
+        deployment = {'metadata': {'generation': 2}, 'spec': {'replicas': 1}, 'status': {
+            'observedGeneration': 2, 'replicas': 2, 'updatedReplicas': 1,
+            'readyReplicas': 1, 'availableReplicas': 1}}
+        self.assertFalse(PACKAGES['rolled_out'](deployment))
+        deployment['status']['replicas'] = 1
+        self.assertTrue(PACKAGES['rolled_out'](deployment))
+        deployment['status']['observedGeneration'] = 1
+        self.assertFalse(PACKAGES['rolled_out'](deployment))
+
+    def test_stopped_or_unready_runtime_does_not_complete_a_rollout(self):
+        deployment = {'metadata': {'generation': 1}, 'spec': {'replicas': 1}, 'status': {
+            'observedGeneration': 1, 'replicas': 1, 'updatedReplicas': 1,
+            'readyReplicas': 0, 'availableReplicas': 0}}
+        self.assertFalse(PACKAGES['rolled_out'](deployment))
+        deployment['spec']['replicas'] = 0
+        self.assertFalse(PACKAGES['rolled_out'](deployment))
+
+    def test_old_healthy_revision_does_not_satisfy_a_new_pin(self):
+        reference = 'example.test/provider@sha256:' + 'a' * 64
+        package = {'status': {'currentIdentifier': reference, 'conditions': [
+            {'type': key, 'status': 'True'} for key in ['Healthy', 'Installed']]}}
+        revision = {'spec': {'image': reference}, 'status': {'conditions': [
+            {'type': key, 'status': 'True'} for key in ['RevisionHealthy', 'RuntimeHealthy', 'RuntimeActive']]}}
+        self.assertTrue(PACKAGES['ready'](package, revision, reference))
+        package['status']['currentIdentifier'] = reference + 'b'
+        self.assertFalse(PACKAGES['ready'](package, revision, reference + 'b'))
+        package['status']['currentIdentifier'] = reference
+        revision['status']['conditions'][1]['status'] = 'False'
+        self.assertFalse(PACKAGES['ready'](package, revision, reference))
+
+    def test_critical_and_fixable_high_always_block(self):
+        for severity, fixed in [('CRITICAL', ''), ('CRITICAL', '1'), ('HIGH', '1')]:
+            self.assertEqual(len(S['assess'](report(severity, fixed), image=True)['blocking']), 1)
+
+    def test_image_findings_require_an_exact_active_exception(self):
+        reference = 'example.test/image@sha256:' + 'a' * 64
+        for severity, fixed in [('HIGH', ''), ('HIGH', '1'), ('CRITICAL', '1')]:
+            value = report(severity, fixed)
+            records = exceptions(value)
+            accepted = S['evaluate'](value, reference, records, date(2026, 12, 1))
+            self.assertEqual(len(accepted['accepted']), 1)
+            for image, today in [(reference, date(2026, 11, 30)), (reference, date(2026, 12, 31)),
+                                 (reference + 'b', date(2026, 12, 1)), (None, date(2026, 12, 1))]:
+                result = S['evaluate'](value, image, records, today)
+                self.assertEqual(len(result['blocking']) + len(result['unreviewed_high']), 1)
+
+    def test_changed_finding_does_not_inherit_acceptance(self):
+        reference = 'example.test/image@sha256:' + 'a' * 64
+        for field in ('Target', 'VulnerabilityID', 'PkgName', 'InstalledVersion', 'Severity', 'FixedVersion'):
+            value = report('HIGH', '1')
+            records = exceptions(value)
+            if field == 'Target':
+                value['Results'][0]['Target'] = '/other'
+            else:
+                value['Results'][0]['Vulnerabilities'][0][field] = 'CRITICAL' if field == 'Severity' else 'changed'
+            result = S['evaluate'](value, reference, records, date(2026, 12, 1))
+            self.assertEqual(len(result['blocking']), 1, field)
+            self.assertFalse(result['accepted'])
+
+    def test_os_exception_does_not_cover_inventory_errors_or_other_versions(self):
+        value = report('HIGH', '1')
+        os_info = {'Family': 'alpine', 'Name': '3.20.3'}
+        value['Metadata'] = {'OS': {**os_info, 'EOSL': True}}
+        value['Results'].append({'Class': 'os-pkgs', 'Packages': [{'Name': 'musl', 'Version': '1'}]})
+        records = exceptions(value, os_info)
+        reference = next(iter(records))
+        result = S['evaluate'](value, reference, records, date(2026, 12, 1))
+        self.assertEqual(len(result['accepted_os']), 1)
+        for today in (date(2026, 11, 30), date(2026, 12, 31)):
+            with self.assertRaisesRegex(ValueError, 'end of support'):
+                S['evaluate'](value, reference, records, today)
+        value['Results'].pop()
+        with self.assertRaisesRegex(ValueError, 'OS package inventory'):
+            S['evaluate'](value, reference, records, date(2026, 12, 1))
+        value['Metadata']['OS']['Name'] = '3.19.0'
+        with self.assertRaisesRegex(ValueError, 'end of support'):
+            S['evaluate'](value, reference, records, date(2026, 12, 1))
+
+    def test_exception_policy_requires_owner_evidence_and_short_expiry(self):
+        policy = json.loads((ROOT / 'scripts/vulnerability-exceptions.json').read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'exceptions.json'
+            for field, invalid in [('owner', ''), ('expires_on', '2027-12-31')]:
+                value = {**policy, field: invalid}
+                path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    S['load_exceptions'](path)
+            value = json.loads(json.dumps(policy))
+            value['exceptions'][0]['sources'] = []
+            path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError, 'upstream evidence'):
+                S['load_exceptions'](path)
+
+    def test_changed_policy_requires_a_rescan(self):
+        with self.assertRaisesRegex(ValueError, 'rescan'):
+            S['verify_scan_policy']({'exceptions_sha256': 'changed', 'files': {}}, Path('reports'), [])
+
+    def test_missing_inventory_and_unsupported_os_fail(self):
+        for value in [{}, {'Results': []}, {'Results': [{'Packages': []}]}]:
+            with self.assertRaisesRegex(ValueError, 'inventory'):
+                S['assess'](value, image=True)
+        value = report()
+        value['Metadata'] = {'OS': {'Family': 'alpine', 'Name': '3.18', 'EOSL': True}}
+        with self.assertRaisesRegex(ValueError, 'end of support'):
+            S['assess'](value, image=True)
+
+    def test_go_inventory_requires_a_versioned_standard_library(self):
+        value = report()
+        value['Results'][0]['Packages'] = [{'Name': 'some/module', 'Version': 'v1'}]
+        with self.assertRaisesRegex(ValueError, 'standard library'):
+            S['assess'](value, image=True)
+
+    def test_source_unpack_rejects_traversal_and_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, kind in [('../outside', tarfile.REGTYPE), ('link', tarfile.SYMTYPE)]:
+                with tarfile.open(root / 'source.tar.gz', 'w:gz') as archive:
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    archive.addfile(member, io.BytesIO())
+                with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                    S['unpack_source'](root / 'source.tar.gz', root / 'out')
+
+    def test_sbom_needs_inventory_and_exact_source_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sbom.json'
+            for value in [{}, {'bomFormat': 'CycloneDX', 'components': [{}]}]:
+                path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    S['check_sbom'](path, 'a' * 40)
+
+    def test_fixture_exclusion_expires_on_any_file_change(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / 'fixture.yaml'
+            path.write_text('synthetic fixture\n')
+            finding = {'File': str(path), 'RuleID': 'test-rule'}
+            exclusions = {'fixture.yaml': {'rules': ['test-rule'], 'sha256': S['checksum'](path)}}
+            self.assertTrue(S['secret_is_fixture'](finding, root, exclusions))
+            path.write_text('different fixture\n')
+            self.assertFalse(S['secret_is_fixture'](finding, root, exclusions))
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_selects_latest_stable_and_only_newer_rc(self):
+        releases = [{'tag_name': value} for value in ['1.2.0', '1.1.9', '1.3.0-rc.2', '1.3.0-rc.10', '1.1.0-rc.9']]
+        self.assertEqual(S['select_releases'](releases)['include'], [{'tag': '1.2.0'}, {'tag': '1.3.0-rc.10'}])
+        self.assertEqual(S['select_releases'](releases, '1.1.9')['include'], [{'tag': '1.1.9'}])
+        with self.assertRaises(ValueError):
+            S['select_releases'](releases, '1.9.9')
+
+    def test_missing_release_evidence_and_drafts_do_not_pass(self):
+        with self.assertRaises(ValueError):
+            S['select_releases']([])
+        with self.assertRaises(ValueError):
+            S['select_releases']([{'tag_name': '1.2.0', 'draft': True}], published_tags=['1.2.0'])
+        self.assertEqual(S['select_releases']([], published_tags=['1.2.0'])['include'], [{'tag': '1.2.0'}])
+
+    def test_release_qualification_rejects_skipped_jobs_and_pr_runs(self):
+        run = {'head_sha': 'a', 'head_branch': 'main', 'event': 'push', 'conclusion': 'success'}
+        jobs = [{'name': name, 'conclusion': 'success'} for name in ['changes', 'documentation', 'runtime_checks', 'security_checks', 'required_checks']]
+        self.assertTrue(R['qualified_run'](run, 'a', 'main', jobs))
+        self.assertFalse(R['qualified_run']({**run, 'event': 'pull_request'}, 'a', 'main', jobs))
+        jobs[2]['conclusion'] = 'skipped'
+        self.assertFalse(R['qualified_run'](run, 'a', 'main', jobs))
+
+    def test_branch_protection_requires_signed_commits_and_bound_status(self):
+        rule = json.loads((ROOT / '.github/rulesets/main.json').read_text())
+        R['check_rules'](rule['rules'])
+        for kind in ['required_signatures', 'required_status_checks']:
+            with self.assertRaises(ValueError):
+                R['check_rules']([r for r in rule['rules'] if r['type'] != kind])
+        rule['rules'][-1]['parameters']['required_status_checks'][0]['integration_id'] = None
+        with self.assertRaises(ValueError):
+            R['check_rules'](rule['rules'])
+
+    def test_older_stable_and_rc_cannot_advance_latest(self):
+        releases = [{'tag_name': '2.0.0'}, {'tag_name': '3.0.0-rc.1', 'prerelease': True}]
+        self.assertFalse(R['advances_latest']('1.9.9', releases))
+        self.assertFalse(R['advances_latest']('3.0.0-rc.2', releases))
+        self.assertTrue(R['advances_latest']('2.1.0', releases))
+
+    def test_signed_and_lightweight_release_tags_are_rejected(self):
+        security = R['check_tag'].__globals__['SECURITY']
+        for outputs in [('commit',), ('tag', '-----BEGIN PGP SIGNATURE-----'), ('tag', '-----BEGIN SSH SIGNATURE-----')]:
+            with patch.object(security, 'run', side_effect=[subprocess.CompletedProcess([], 0, stdout=value) for value in outputs]):
+                with self.assertRaises(ValueError):
+                    R['check_tag']('1.2.3', 'a' * 40)
+
+    def test_publication_refuses_to_replace_a_registry_tag(self):
+        security = R['publish'].__globals__['SECURITY']
+        manifest = {'packages': {'api': {'image': 'example.test/api', 'image_digest': 'sha256:' + 'a' * 64}}}
+        with patch.object(security, 'verify', return_value=manifest), patch.object(security, 'run') as run:
+            with patch.dict(R['publish'].__globals__, {'pages': lambda path: []}):
+                with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, stdout='sha256:' + 'b' * 64)):
+                    with self.assertRaisesRegex(ValueError, 'already identifies another package'):
+                        R['publish']('example/repo', Path('candidate'), Path('reports'), '1.2.3', 'a' * 40, 1, 2, 3)
+        run.assert_not_called()
+
+    def test_scan_bundle_is_reproducible_after_partial_upload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            reports = root / 'reports'
+            reports.mkdir()
+            (reports / 'scan.json').write_text('{}\n')
+            R['bundle_reports'](reports, root / 'a.tar.gz')
+            R['bundle_reports'](reports, root / 'b.tar.gz')
+            self.assertEqual((root / 'a.tar.gz').read_bytes(), (root / 'b.tar.gz').read_bytes())
+
+
+if __name__ == '__main__':
+    unittest.main()

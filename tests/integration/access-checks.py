@@ -57,7 +57,7 @@ class AccessScenarioTests(unittest.TestCase):
                     metadata, spec = resource["metadata"], resource["spec"]
                     self.assertEqual(
                         (resource["apiVersion"], resource["kind"]),
-                        ("pkg.internal/v1beta1", "Storage"),
+                        ("versioneer.at/v1", "Storage"),
                     )
                     self.assertEqual(metadata["name"], f"storage-{backend}-{role}")
                     self.assertEqual(metadata["namespace"], "provider-storage-it")

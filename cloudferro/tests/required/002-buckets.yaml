@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-cloudferro-fedcba9876543210fedcba9876543210
   labels:
-    storages.pkg.internal/name: storage-cloudferro-fedcba9876543210fedcba9876543210
+    storages.versioneer.at/name: storage-cloudferro-fedcba9876543210fedcba9876543210
 data:
   storage:
     projectId: fedcba9876543210fedcba9876543210
@@ -23,7 +23,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-cloudferro-0123456789abcdef0123456789abcdef
   labels:
-    storages.pkg.internal/name: storage-cloudferro-0123456789abcdef0123456789abcdef
+    storages.versioneer.at/name: storage-cloudferro-0123456789abcdef0123456789abcdef
 data:
   storage:
     projectId: 0123456789abcdef0123456789abcdef
@@ -35,13 +35,13 @@ data:
     s3Region: RegionOne
     type: s3
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-joe
   namespace: default
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   environmentName: storage-cloudferro-0123456789abcdef0123456789abcdef
   crossplane:

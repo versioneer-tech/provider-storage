@@ -23,7 +23,7 @@ this label on the Storage resource:
 ```yaml
 metadata:
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 ```
 
 AWS and MinIO look up the owner and check bucket ownership and its grant.
@@ -38,13 +38,13 @@ Storages are in the same namespace. Set the timestamps when you record the
 request and grant:
 
 ```yaml
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: reports-owner
   namespace: workspace
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   crossplane:
     compositionSelector:
@@ -60,13 +60,13 @@ spec:
       permission: ReadOnly
       grantedAt: "2026-01-01T12:05:00Z"
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: reports-reader
   namespace: workspace
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   crossplane:
     compositionSelector:

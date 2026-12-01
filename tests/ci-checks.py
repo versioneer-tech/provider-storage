@@ -20,7 +20,7 @@ class CheckSelectionTests(unittest.TestCase):
             CHECKS["documentation_only"](
                 [
                     "README.md",
-                    "docs/requirements.txt",
+                    "docs/index.md",
                     "mkdocs.yml",
                 ]
             )
@@ -35,6 +35,9 @@ class CheckSelectionTests(unittest.TestCase):
             "tests/ci-checks.py",
             ".github/workflows/pr.yaml",
             "unknown.txt",
+            "docs/requirements.txt",
+            "pyproject.toml",
+            "uv.lock",
         ]:
             with self.subTest(path=path):
                 self.assertFalse(CHECKS["documentation_only"](["README.md", path]))

@@ -116,7 +116,7 @@ def verify_deletion():
     name = "storage-minio-disposable"
     principal = "provider-storage-minio-disposable"
     fixture = {
-        "apiVersion": "pkg.internal/v1beta1",
+        "apiVersion": "versioneer.at/v1",
         "kind": "Storage",
         "metadata": {
             "name": name,
@@ -146,7 +146,7 @@ def verify_deletion():
         raise RuntimeError("The disposable Storage did not publish credentials.")
     kube(
         "delete",
-        "storage.pkg.internal",
+        "storage.versioneer.at",
         name,
         "--wait=false",
         text=True,
@@ -162,7 +162,7 @@ def verify_deletion():
             "json",
         )
         storage = kube(
-            "get", "storage.pkg.internal", name, "--ignore-not-found", "-o", "json"
+            "get", "storage.versioneer.at", name, "--ignore-not-found", "-o", "json"
         )
         if (
             secret(principal) is None
@@ -203,7 +203,7 @@ def wait_for_credentials(uid, source_name):
 def set_rollover(config):
     kube(
         "patch",
-        "storage.pkg.internal",
+        "storage.versioneer.at",
         REQUESTER_STORAGE,
         "--type=merge",
         "-p",
@@ -214,7 +214,7 @@ def set_rollover(config):
 
 
 def verify_rollover():
-    storage = kube("get", "storage.pkg.internal", REQUESTER_STORAGE, "-o", "json")
+    storage = kube("get", "storage.versioneer.at", REQUESTER_STORAGE, "-o", "json")
     original = storage["spec"].get("credentialsRollover") or {
         "interval": "none",
         "maxToKeep": 1,

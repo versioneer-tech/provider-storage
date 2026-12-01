@@ -150,12 +150,12 @@ def extract_ids(obj_dict):
 
 
 def credential_suffixes(req):
-    return to_dict(req.context)["storages.pkg.internal/credential-generations"]
+    return to_dict(req.context)["storages.versioneer.at/credential-generations"]
 
 
 def credential_time(req):
     return datetime.fromisoformat(
-        to_dict(req.context)["storages.pkg.internal/credential-time"]
+        to_dict(req.context)["storages.versioneer.at/credential-time"]
     )
 
 

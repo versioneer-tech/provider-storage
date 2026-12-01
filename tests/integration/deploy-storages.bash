@@ -87,7 +87,7 @@ main() {
   preflight_storage "${backend}"
   apply_storage "${backend}"
 
-  kube get storages.pkg.internal \
+  kube get storages.versioneer.at \
     --namespace "${INTEGRATION_NAMESPACE}"
 }
 

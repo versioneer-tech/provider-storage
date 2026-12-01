@@ -4,7 +4,7 @@ Use the dedicated Kind cluster `provider-storage-it` and the explicit
 `kind-provider-storage-it` context. The tests do not use another cluster or
 create a missing cluster.
 
-Each backend creates two Storage resources in namespace `provider-storage-it`:
+Each backend uses two main Storage resources in namespace `provider-storage-it`:
 
 | Role | Storage | Principal | Owned buckets |
 | --- | --- | --- | --- |
@@ -39,58 +39,68 @@ for `d`.
 | Owner bucket `d` | Read, write, delete | No access; pending |
 | Requester's own bucket | No grant tested | Read, write, delete |
 
-`verify.bash` waits for both Storage resources and their consumer Secrets.
-It checks the portable Secret keys, runs object round trips in every owned
-bucket, and checks the access matrix. Read-only access must reject write and
-delete operations. No access must reject list, read, write, and delete.
-Access probes call each S3 operation directly with Boto3. The Python image is
-pinned by digest and includes the SDK. Each negative probe requires
-`AccessDenied`, HTTP 403, and the requested operation. It does not depend on
-the optional error message, which CloudFerro can leave empty.
-Network errors, invalid credentials, missing objects, and failures from another
-operation fail the test.
+`verify.bash` waits for both Storage resources, their native managed resources,
+and their consumer Secrets. Native resources must report `Ready=True` and
+`Synced=True`. When a condition reports an observed generation, it must match
+the current resource generation. Older providers can omit that field.
+It checks Secret keys, object round trips in each owned bucket, and the access
+matrix. Read-only access must reject write and delete; no access must reject
+list, read, write, and delete.
+
+Probes use Boto3 in a pinned Python image. A negative probe requires
+`AccessDenied`, HTTP 403, and the requested operation. It ignores the optional
+error message, which CloudFerro can leave empty. Network errors, invalid
+credentials, missing objects, and failures from another operation fail the test.
 
 The request `reason` describes intended access. The request has no permission
 field; the owner's grant sets the permission. The local manifest test keeps
 these inputs consistent with the verifier.
 
-MinIO and CloudFerro also test lifecycle deletion in bucket `a`.
-MinIO changes the requester's credential generation and verifies that the
-consumer Secret keeps its UID and receives both keys from the requested
-generation's native Secret. The fixture must start without rollover.
-The test restores that setting and repeats the requester's owned-bucket
-round trip.
-The full MinIO run also checks Storage ownership and credential copies in
-Objects and current provider logs. A separate Storage with no buckets checks
-Secret and User deletion. These checks do not inspect retained logs from
-older provider pods.
+MinIO and CloudFerro test lifecycle deletion in bucket `a`. MinIO also checks:
+
+- Grant revocation: change bucket `b` from `ReadOnly` to `None`, wait for policy
+  deletion, check all four denials, then restore and check read-only access.
+  The test attempts restoration even if a revocation check fails.
+- Credential rollover: start without rollover, change the requester's generation,
+  and check both new keys and the stable Secret UID. Restore the setting and
+  repeat the owned-bucket round trip.
+- Storage ownership and credential copies in Objects and current provider logs.
+  Retained logs from older provider Pods are outside this check.
+- Secret and User deletion for a separate Storage with no buckets.
 
 ## Prepare the cluster
 
-Install Docker, Kind, kubectl, Helm, Crossplane CLI, dyff, yq, and jq.
+Use the [development setup](../../README.md#setup) for the frozen dependencies
+and verified tools.
 Run the full [unit suite](../README.md#unit-suite) before cluster tests:
 
 ```bash
-tests/unit.bash
+uv run --locked bash tests/unit.bash
 ```
 
 Get the operator's approval before creating the test cluster:
 
 ```bash
-tests/integration/create-cluster.bash
+export KUBECONFIG="$PWD/build/provider-storage-it.kubeconfig"
+uv run --locked bash tests/integration/create-cluster.bash
 ```
 
 The command creates or reuses the cluster and creates its namespaces. Use a
-separate `KUBECONFIG` file if your shell has another cluster configured.
+separate `KUBECONFIG` file; the script requires it.
 Reuse this cluster during a validation cycle. Remove it only when the
 operator directs you to do so.
 
-The provider runner installs Crossplane 2.4.3 with
+Setup limits the node and new Pod network MTU to 1400 bytes to prevent TLS
+handshake stalls on host networks with a smaller packet limit. Existing Pods
+keep their MTU.
+
+The provider runner installs Crossplane 2.4.4 with
 [`deploy/crossplane-values.yaml`](../../deploy/crossplane-values.yaml).
 It uses the backend dependency manifests for provider and function versions,
 runtime security settings, watches, and Secret sanitization. This matches the
 [installation baseline](../../docs/how-to-guides/installation.md#dependency-baseline).
-Set `CROSSPLANE_VERSION` only when testing another Crossplane release.
+Update the chart checksum, image pin, and runtime version together when
+testing another Crossplane release.
 
 ## Run a backend
 
@@ -99,10 +109,11 @@ Set `CROSSPLANE_VERSION` only when testing another Crossplane release.
 See [Cloud IAM bootstrap](../../docs/how-to-guides/cloud-iam-bootstrap.md)
 for controller permissions and the backend dependency guides for setup.
 
-For each cloud backend, set `CROSSPLANE_<CLOUD>_NAMESPACE=provider-storage-it`
+For each cloud backend, set `CROSSPLANE_<BACKEND>_NAMESPACE=provider-storage-it`
 before `render-secrets`. Apply its output only to the dedicated context:
 
 ```bash
+set -o pipefail
 bootstrap-iam.sh <backend> render-secrets |
   kubectl --context kind-provider-storage-it apply --server-side -f -
 ```
@@ -115,7 +126,7 @@ credential file is `~/.config/provider-storage/<backend>-creds.json`.
 MinIO needs no cloud bootstrap:
 
 ```bash
-tests/integration/run.bash minio
+uv run --locked bash tests/integration/run.bash minio
 ```
 
 ### AWS
@@ -127,7 +138,7 @@ Use `static-user` mode for Kind. The controller user's key permits only
 ```bash
 export CROSSPLANE_AWS_ACCOUNT_ID=<account-id>
 export CROSSPLANE_AWS_REGION=eu-central-1
-tests/integration/run.bash aws
+uv run --locked bash tests/integration/run.bash aws
 ```
 
 The runner derives the runtime role ARN from the account ID:
@@ -145,7 +156,7 @@ region, and target namespace before bootstrap.
 Apply the rendered Secret, then run with the same domain and region settings:
 
 ```bash
-tests/integration/run.bash otc
+uv run --locked bash tests/integration/run.bash otc
 ```
 
 Consumer user names start with `provider-storage-managed-`.
@@ -159,7 +170,7 @@ The API region is separate from the Object Storage region.
 Apply the rendered Secret, then run:
 
 ```bash
-tests/integration/run.bash ovh
+uv run --locked bash tests/integration/run.bash ovh
 ```
 
 Set `CROSSPLANE_OVH_STORAGE_REGION=gra` if that project uses the GRA region.
@@ -180,7 +191,7 @@ bootstrapped projects:
 ```bash
 export CROSSPLANE_CLOUDFERRO_PROJECT_ID=<project-one-id>
 export CROSSPLANE_CLOUDFERRO_IT2_PROJECT_ID=<project-two-id>
-tests/integration/run.bash cloudferro
+uv run --locked bash tests/integration/run.bash cloudferro
 ```
 
 `deploy-providers.bash cloudferro` creates an OpenStack ProviderConfig and
@@ -203,7 +214,7 @@ signing region.
 After the complete local suite passes, run the backends in order:
 
 ```bash
-bash -euo pipefail <<'BASH'
+uv run --locked bash -euo pipefail <<'BASH'
 for backend in minio aws otc ovh cloudferro; do
   tests/integration/run.bash "$backend"
 done
@@ -211,3 +222,21 @@ BASH
 ```
 
 The loop stops at the first failure. Inspect that failure before restarting.
+
+## Saved package consumer
+
+After MinIO integration, install a prepared six-package candidate with:
+
+```bash
+uv run --locked python tests/integration/install-candidate.py \
+  --candidate build/candidate --kubeconfig "$KUBECONFIG" \
+  --context kind-provider-storage-it
+```
+
+This needs a cluster with no conflicting Composition or XRD owner. CI uses a
+fresh dedicated cluster. The check installs saved bytes through Crossplane's
+offline cache and verifies the API dependency declarations, active revisions,
+resource specifications, and ownership. Registry version resolution is disabled
+for unpublished digests. See [coverage limits](../../SECURITY.md#checks-and-coverage).
+Use `--allow-dirty` only for local diagnostic candidates. To test a single
+backend, add `--backends minio`; this does not qualify a release candidate.

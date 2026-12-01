@@ -115,14 +115,18 @@ verify_bucket_roundtrip() {
 verify_storage_ready() {
   local storage="$1" principal="$2"
   log "Waiting for Storage ${storage}"
-  if ! kube wait "storage.pkg.internal/${storage}" \
+  if ! kube wait "storage.versioneer.at/${storage}" \
     --namespace "${INTEGRATION_NAMESPACE}" \
     --for=condition=Ready \
     --timeout=15m; then
-    kube describe "storage.pkg.internal/${storage}" \
+    kube describe "storage.versioneer.at/${storage}" \
       --namespace "${INTEGRATION_NAMESPACE}" || true
     exit 1
   fi
+
+  "${PROVIDER_STORAGE_PYTHON:-python3}" "${INTEGRATION_DIR}/resources.py" \
+    --context "${KUBECTL_CONTEXT}" --namespace "${INTEGRATION_NAMESPACE}" \
+    --storage "${storage}"
 
   log "Waiting for consumer Secret ${principal}"
   kube wait "secret/${principal}" \
@@ -213,6 +217,31 @@ verify_backend() {
     "${owned_buckets[3]}"
 }
 
+verify_minio_revocation() (
+  local policy=provider-storage.provider-storage-minio-it2.minio-default-it-b
+  restore_readonly() {
+    kube patch storage.versioneer.at/storage-minio-it --namespace "${INTEGRATION_NAMESPACE}" \
+      --type=json --patch='[{"op":"test","path":"/spec/bucketAccessGrants/0/bucketName","value":"minio-default-it-b"},{"op":"replace","path":"/spec/bucketAccessGrants/0/permission","value":"ReadOnly"}]'
+  }
+  log "Verifying MinIO grant revocation and restoration"
+  run_access_job storage-minio-revocation-seed seed provider-storage-minio-it minio-default-it-b
+  trap restore_readonly EXIT
+  kube patch storage.versioneer.at/storage-minio-it --namespace "${INTEGRATION_NAMESPACE}" \
+    --type=json --patch='[{"op":"test","path":"/spec/bucketAccessGrants/0/bucketName","value":"minio-default-it-b"},{"op":"test","path":"/spec/bucketAccessGrants/0/permission","value":"ReadOnly"},{"op":"replace","path":"/spec/bucketAccessGrants/0/permission","value":"None"}]'
+  kube wait "policy.minio.crossplane.io/${policy}" --for=delete --timeout=5m
+  verify_bucket_roundtrip storage-minio-it2-roundtrip \
+    provider-storage-minio-it2 minio-default-it2-a Minio
+  run_access_job storage-minio-revoked-verify deny provider-storage-minio-it2 minio-default-it-b
+  restore_readonly
+  trap - EXIT
+  kube wait "policy.minio.crossplane.io/${policy}" --for=create --timeout=5m
+  kube wait "policy.minio.crossplane.io/${policy}" --for=condition=Ready --timeout=5m
+  verify_storage_ready storage-minio-it provider-storage-minio-it
+  verify_storage_ready storage-minio-it2 provider-storage-minio-it2
+  run_access_job storage-minio-restored-verify readonly provider-storage-minio-it2 minio-default-it-b
+  run_access_job storage-minio-revocation-cleanup cleanup provider-storage-minio-it minio-default-it-b
+)
+
 run_lifecycle_job() {
   local name="$1" phase="$2" principal="$3" bucket="$4" provider="$5"
   kube delete "job/${name}" \
@@ -260,6 +289,9 @@ verify_lifecycle() {
 main() {
   require_cluster
   verify_backend "${backend}"
+  if [[ "${backend}" == minio ]]; then
+    verify_minio_revocation
+  fi
   case "${backend}" in
     minio|cloudferro) verify_lifecycle "${backend}" ;;
   esac
@@ -271,7 +303,7 @@ main() {
   fi
 
   log "Provider Storage integration state"
-  kube get storages.pkg.internal \
+  kube get storages.versioneer.at \
     --namespace "${INTEGRATION_NAMESPACE}"
 }
 

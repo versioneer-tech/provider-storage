@@ -31,14 +31,15 @@ Set `CROSSPLANE_OTC_NAMESPACE` to that namespace and create the controller
 Secret:
 
 ```bash
+set -o pipefail
 bootstrap-iam.sh otc render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```
 
 Replace `storage-cluster` with the deployment context. The ProviderConfig's
 Secret reference must match the rendered Secret name, namespace, and key.
-For rotation, prepare the replacement, publish it with the same pipe, then
-run `bootstrap-iam.sh otc complete-rotation`. See
+For rotation, run `apply --rotate-credentials`, verify the replacement, and
+publish it with the same pipe. See
 [controller rotation](../../docs/how-to-guides/cloud-iam-bootstrap.md#rotate-controller-credentials).
 
 Apply [`03-providerConfigs.yaml`](03-providerConfigs.yaml) in every namespace

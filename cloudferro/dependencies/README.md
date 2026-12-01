@@ -37,6 +37,7 @@ Set `CROSSPLANE_CLOUDFERRO_NAMESPACE` to the target namespace and create the
 controller Secrets:
 
 ```bash
+set -o pipefail
 bootstrap-iam.sh cloudferro render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```

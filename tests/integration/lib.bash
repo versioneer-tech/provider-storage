@@ -12,8 +12,8 @@ readonly KIND_CLUSTER_NAME=provider-storage-it
 readonly KUBECTL_CONTEXT=kind-provider-storage-it
 readonly INTEGRATION_NAMESPACE=provider-storage-it
 readonly CROSSPLANE_NAMESPACE=crossplane
-: "${CROSSPLANE_VERSION:=2.4.3}"
-: "${RCLONE_IMAGE:=rclone/rclone:1.75.1}"
+readonly CROSSPLANE_VERSION=2.4.4
+: "${RCLONE_IMAGE:=rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466}"
 : "${S3_PROBE_IMAGE:=public.ecr.aws/lambda/python:3.13@sha256:4cac7d0b1755f3a217b2a156c9ccb752ef31fd49ae56539a11bba4e398f1accb}"
 
 log() {

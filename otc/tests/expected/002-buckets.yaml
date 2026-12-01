@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
   name: s-jeff
 spec:
   bucketAccessGrants:
@@ -97,12 +97,12 @@ metadata:
   name: bucket-s-jeff
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -132,12 +132,12 @@ metadata:
   name: bucket-s-jeff-shared
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -167,12 +167,12 @@ metadata:
   name: bucketpolicy-s-jeff
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -206,12 +206,12 @@ metadata:
   name: bucketpolicy-s-jeff-shared
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -245,12 +245,12 @@ metadata:
   name: lifecycle-config-s-jeff
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -282,12 +282,12 @@ metadata:
   name: lifecycle-cron-s-jeff
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -296,7 +296,7 @@ spec:
       metadata:
         labels:
           app.kubernetes.io/name: storage-lifecycle
-          storages.pkg.internal/principal: s-jeff
+          storages.versioneer.at/principal: s-jeff
         name: s-jeff-lifecycle
         namespace: default
       spec:
@@ -340,7 +340,7 @@ spec:
                     value: s-jeff-shared
                   - name: STORAGE_LIFECYCLE_TARGET
                     value: tmp/
-                  image: rclone/rclone:1.75.1
+                  image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
                   imagePullPolicy: IfNotPresent
                   name: lifecycle-01
                   resources:
@@ -393,7 +393,7 @@ spec:
                     value: s-jeff-shared
                   - name: STORAGE_LIFECYCLE_TARGET
                     value: scratch/
-                  image: rclone/rclone:1.75.1
+                  image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
                   imagePullPolicy: IfNotPresent
                   name: lifecycle-02
                   resources:
@@ -447,12 +447,12 @@ metadata:
   name: observe-user-s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -476,12 +476,12 @@ metadata:
   name: user-s-jeff-2026w38
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:
@@ -512,12 +512,12 @@ metadata:
   name: user-s-jeff-2026w39
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jeff
-    uid: a86e0716-04c4-5977-b127-01a60791e5c2
+    uid: 2a6d8ae8-17bd-58c0-a4d1-2796d16f403c
 spec:
   forProvider:
     manifest:

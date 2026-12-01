@@ -12,6 +12,7 @@ spec:
         runtime: provider-aws-s3
     spec:
       replicas: 1
+
       selector:
         matchLabels:
           runtime: provider-aws-s3
@@ -25,13 +26,19 @@ spec:
             args:
             - --poll=1m
             # - --debug
+            readinessProbe:
+              httpGet:
+                path: /readyz
+                port: 8081
+              periodSeconds: 5
+              timeoutSeconds: 3
             resources:
               requests:
-                cpu: 100m
-                memory: 128Mi
-              limits:
-                cpu: 500m
+                cpu: 250m
                 memory: 512Mi
+              limits:
+                cpu: "1"
+                memory: 2Gi
 ---
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
@@ -44,6 +51,7 @@ spec:
         runtime: provider-aws-iam
     spec:
       replicas: 1
+
       selector:
         matchLabels:
           runtime: provider-aws-iam
@@ -57,13 +65,19 @@ spec:
             args:
             - --poll=1m
             # - --debug
+            readinessProbe:
+              httpGet:
+                path: /readyz
+                port: 8081
+              periodSeconds: 5
+              timeoutSeconds: 3
             resources:
               requests:
-                cpu: 100m
-                memory: 128Mi
-              limits:
-                cpu: 500m
+                cpu: 250m
                 memory: 512Mi
+              limits:
+                cpu: "1"
+                memory: 2Gi
 ---
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
@@ -76,6 +90,7 @@ spec:
         runtime: upbound-provider-family-aws
     spec:
       replicas: 1
+
       selector:
         matchLabels:
           runtime: upbound-provider-family-aws
@@ -89,13 +104,19 @@ spec:
             args:
             - --poll=1m
             # - --debug
+            readinessProbe:
+              httpGet:
+                path: /readyz
+                port: 8081
+              periodSeconds: 5
+              timeoutSeconds: 3
             resources:
               requests:
-                cpu: 100m
-                memory: 128Mi
-              limits:
-                cpu: 500m
+                cpu: 250m
                 memory: 512Mi
+              limits:
+                cpu: "1"
+                memory: 2Gi
 ---
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig

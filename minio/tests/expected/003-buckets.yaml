@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-jane
@@ -63,12 +63,12 @@ metadata:
   name: user-s-jane-2025q3
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jane
-    uid: b53320a7-8ede-5a09-b7a9-2356f940802f
+    uid: 53a99676-f6f1-5d4a-98e7-b4867c6eaafc
 spec:
   forProvider:
     manifest:
@@ -99,12 +99,12 @@ metadata:
   name: user-s-jane-2025q4
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jane
-    uid: b53320a7-8ede-5a09-b7a9-2356f940802f
+    uid: 53a99676-f6f1-5d4a-98e7-b4867c6eaafc
 spec:
   forProvider:
     manifest:
@@ -135,12 +135,12 @@ metadata:
   name: user-s-jane-2026q1
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jane
-    uid: b53320a7-8ede-5a09-b7a9-2356f940802f
+    uid: 53a99676-f6f1-5d4a-98e7-b4867c6eaafc
 spec:
   forProvider:
     manifest:
@@ -171,12 +171,12 @@ metadata:
   name: user-s-jane-2026q2
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jane
-    uid: b53320a7-8ede-5a09-b7a9-2356f940802f
+    uid: 53a99676-f6f1-5d4a-98e7-b4867c6eaafc
 spec:
   forProvider:
     manifest:
@@ -207,12 +207,12 @@ metadata:
   name: user-s-jane-2026q3
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-jane
-    uid: b53320a7-8ede-5a09-b7a9-2356f940802f
+    uid: 53a99676-f6f1-5d4a-98e7-b4867c6eaafc
 spec:
   forProvider:
     manifest:

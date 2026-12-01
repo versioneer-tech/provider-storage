@@ -33,6 +33,7 @@ Set `CROSSPLANE_OVH_NAMESPACE` to that namespace and create the controller
 Secret:
 
 ```bash
+set -o pipefail
 bootstrap-iam.sh ovh render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```

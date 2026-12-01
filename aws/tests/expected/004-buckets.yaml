@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
   name: s-john
 spec:
   bucketAccessGrants:
@@ -82,12 +82,12 @@ metadata:
   name: s-john-20260922
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-john
-    uid: b4f4ce7a-c24f-506f-ac18-c5dd3f58626c
+    uid: 468fbc5c-2fc8-5871-bf38-94f93573e5b5
 spec:
   forProvider:
     userRef:
@@ -108,12 +108,12 @@ metadata:
   name: s-john
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-john
-    uid: b4f4ce7a-c24f-506f-ac18-c5dd3f58626c
+    uid: 468fbc5c-2fc8-5871-bf38-94f93573e5b5
 spec:
   forProvider:
     region: eu-central-1
@@ -131,12 +131,12 @@ metadata:
   name: provider-storage.s-jane.s-john
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-john
-    uid: b4f4ce7a-c24f-506f-ac18-c5dd3f58626c
+    uid: 468fbc5c-2fc8-5871-bf38-94f93573e5b5
 spec:
   forProvider:
     path: /provider-storage/managed/
@@ -173,12 +173,12 @@ metadata:
   name: provider-storage.s-john
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-john
-    uid: b4f4ce7a-c24f-506f-ac18-c5dd3f58626c
+    uid: 468fbc5c-2fc8-5871-bf38-94f93573e5b5
 spec:
   forProvider:
     path: /provider-storage/managed/
@@ -212,12 +212,12 @@ metadata:
   name: s-john-20260922.s-john.own
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-john
-    uid: b4f4ce7a-c24f-506f-ac18-c5dd3f58626c
+    uid: 468fbc5c-2fc8-5871-bf38-94f93573e5b5
 spec:
   forProvider:
     policyArnRef:
@@ -238,12 +238,12 @@ metadata:
   name: s-john-20260922
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-john
-    uid: b4f4ce7a-c24f-506f-ac18-c5dd3f58626c
+    uid: 468fbc5c-2fc8-5871-bf38-94f93573e5b5
 spec:
   forProvider:
     path: /provider-storage/managed/

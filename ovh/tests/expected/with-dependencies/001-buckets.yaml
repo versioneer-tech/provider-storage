@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
   name: s-joe
 spec:
   bucketAccessGrants:
@@ -74,12 +74,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     hideObjects: true
@@ -101,12 +101,12 @@ metadata:
   name: s-joe-u23456
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     serviceName: "00000000000000000000000000000000"
@@ -133,12 +133,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 type: Opaque
 ---
 apiVersion: cloud.ovh.m.edixos.io/v1alpha1
@@ -151,12 +151,12 @@ metadata:
   name: s-joe-owner
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     description: Stable owner for s-joe
@@ -182,12 +182,12 @@ metadata:
   name: s-joe-u23456
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     policy: '{"Statement":[{"Action":["s3:ListAllMyBuckets"],"Effect":"Deny","Resource":["*"]},{"Action":["s3:AbortMultipartUpload","s3:DeleteObject","s3:GetBucketAcl","s3:GetBucketLocation","s3:GetObject","s3:GetObjectAcl","s3:GetObjectAttributes","s3:ListBucket","s3:ListBucketMultipartUploads","s3:ListMultipartUploadParts","s3:PutObject"],"Effect":"Allow","Resource":["arn:aws:s3:::s-joe","arn:aws:s3:::s-joe/*"]},{"Action":["s3:GetBucketAcl","s3:GetBucketLocation","s3:GetObject","s3:GetObjectAcl","s3:GetObjectAttributes","s3:ListBucket","s3:ListBucketMultipartUploads","s3:ListMultipartUploadParts"],"Effect":"Allow","Resource":["arn:aws:s3:::s-jeff-shared","arn:aws:s3:::s-jeff-shared/*"]}]}'
@@ -207,12 +207,12 @@ metadata:
   name: s-joe
   namespace: default
   ownerReferences:
-  - apiVersion: pkg.internal/v1beta1
+  - apiVersion: versioneer.at/v1
     blockOwnerDeletion: true
     controller: true
     kind: Storage
     name: s-joe
-    uid: 24a08e59-0c26-5e84-9bfa-ba05aa9ae080
+    uid: 33a68a16-84e7-5be9-88cd-7f3f8c98805c
 spec:
   forProvider:
     description: Credential generation for s-joe

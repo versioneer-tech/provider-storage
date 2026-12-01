@@ -6,7 +6,7 @@ kind: EnvironmentConfig
 metadata:
   name: storage-otc
   labels:
-    storages.pkg.internal/name: storage-otc
+    storages.versioneer.at/name: storage-otc
 data:
   storage:
     endpoint: https://obs.acme
@@ -14,13 +14,13 @@ data:
     region: acme
     type: s3
 ---
-apiVersion: pkg.internal/v1beta1
+apiVersion: versioneer.at/v1
 kind: Storage
 metadata:
   name: s-jeff
   namespace: default
   labels:
-    storages.pkg.internal/discoverable: "true"
+    storages.versioneer.at/discoverable: "true"
 spec:
   principal: s-jeff
   buckets:
