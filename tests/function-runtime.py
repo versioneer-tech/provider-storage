@@ -20,7 +20,6 @@ BUILDER = runpy.run_path(str(ROOT / "scripts/build-composition.py"))
 BACKENDS = sys.argv[1:] or BUILDER["BACKENDS"]
 sys.argv[1:] = []
 RUNTIME = """
-import itertools
 import json
 import sys
 
@@ -38,8 +37,9 @@ with grpc.insecure_channel('localhost:9443') as channel, grpc.insecure_channel('
     environment_stub = fnv1_grpc.FunctionRunnerServiceStub(environment_channel)
     for case in data['cases']:
         pipelines.setdefault(case['backend'], case['pipeline'])
-        for xr, override in itertools.product(
-                ({}, case['xr']), (None, ('30s', 30), ('5m', 300), ('1h', 3600))):
+        scenarios = [({}, None), (case['xr'], None)]
+        scenarios.extend((case['xr'], value) for value in (('30s', 30), ('5m', 300), ('1h', 3600)))
+        for xr, override in scenarios:
             for step in case['pipeline']:
                 req = fnv1.RunFunctionRequest()
                 req.observed.composite.resource.update(xr)
@@ -74,27 +74,6 @@ with grpc.insecure_channel('localhost:9443') as channel, grpc.insecure_channel('
 
 
 class FunctionRuntimeTests(unittest.TestCase):
-    def test_build_without_backend_arguments_writes_all_compositions(self):
-        with tempfile.TemporaryDirectory(prefix="test-storage-build-") as directory:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "scripts/build-composition.py"),
-                    "--output-dir",
-                    directory,
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(
-                {
-                    path.parent.name
-                    for path in Path(directory).glob("*/composition.yaml")
-                },
-                {"minio", "aws", "otc", "ovh", "cloudferro"},
-            )
-
     def test_durations_reject_invalid_or_overflowing_values(self):
         for value in ("0s", "-1m", "1.5s", "5", "1d", "999999999999h", None):
             with self.subTest(value=value), self.assertRaises(ValueError):

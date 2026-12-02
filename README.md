@@ -187,7 +187,7 @@ Remove test resources or stop the cluster only when its operator directs you.
 The [Tests workflow](.github/workflows/pr.yaml) defines file checks for every
 change. Runtime changes select units for all five backends, MinIO integration,
 six-package installation in Kind, and production security scans. Cloud access
-needs separate backend integration runs. Manual Tests runs select all checks.
+needs separate backend integration runs. Manual and release calls select all checks.
 The final `required_checks` job rejects failures, cancellations, and unexpected
 skips. These definitions do not verify hosted branch-rule enforcement. See
 [SECURITY.md](SECURITY.md).

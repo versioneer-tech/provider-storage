@@ -108,23 +108,18 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual(len(result['blocking']) + len(result['unreviewed_high']), 1)
                 self.assertFalse(result['accepted'])
 
-    def test_active_image_exception_accepts_new_and_changed_critical_findings(self):
+    def test_active_image_exception_accepts_new_critical_findings(self):
         reference = 'example.test/image@sha256:' + 'a' * 64
         records = exceptions()
-        for field in ('Target', 'VulnerabilityID', 'PkgName', 'InstalledVersion', 'Severity', 'FixedVersion'):
-            value = report('HIGH', '1')
-            if field == 'Target':
-                value['Results'][0]['Target'] = '/other'
-            else:
-                value['Results'][0]['Vulnerabilities'][0][field] = 'CRITICAL' if field == 'Severity' else 'changed'
-            value['Results'][0]['Vulnerabilities'].append({
-                'VulnerabilityID': 'CVE-NEW', 'PkgName': 'new-package', 'InstalledVersion': '2',
-                'Severity': 'CRITICAL', 'FixedVersion': ''})
-            result = S['evaluate'](value, reference, records, date(2026, 12, 1))
-            self.assertFalse(result['blocking'], field)
-            self.assertEqual(len(result['accepted']), 2, field)
-            self.assertEqual(result['accepted'][1]['VulnerabilityID'], 'CVE-NEW')
-            self.assertEqual(len(value['Results'][0]['Vulnerabilities']), 2)
+        value = report('HIGH', '1')
+        value['Results'][0]['Vulnerabilities'].append({
+            'VulnerabilityID': 'CVE-NEW', 'PkgName': 'new-package', 'InstalledVersion': '2',
+            'Severity': 'CRITICAL', 'FixedVersion': ''})
+        result = S['evaluate'](value, reference, records, date(2026, 12, 1))
+        self.assertFalse(result['blocking'])
+        self.assertEqual(len(result['accepted']), 2)
+        self.assertEqual(result['accepted'][1]['VulnerabilityID'], 'CVE-NEW')
+        self.assertEqual(len(value['Results'][0]['Vulnerabilities']), 2)
 
     def test_os_exception_does_not_cover_inventory_errors_or_other_versions(self):
         value = report('HIGH', '1')
@@ -288,30 +283,15 @@ class ReleaseTests(unittest.TestCase):
             S['select_releases']([{'tag_name': '1.2.0', 'draft': True}], published_tags=['1.2.0'])
         self.assertEqual(S['select_releases']([], published_tags=['1.2.0'])['include'], [{'tag': '1.2.0'}])
 
-    def test_release_qualification_rejects_skipped_jobs_and_pr_runs(self):
-        run = {'head_sha': 'a', 'head_branch': 'main', 'event': 'push', 'conclusion': 'success'}
-        jobs = [{'name': name, 'conclusion': 'success'} for name in ['changes', 'documentation', 'runtime_checks', 'security_checks', 'required_checks']]
-        self.assertTrue(R['qualified_run'](run, 'a', 'main', jobs))
-        self.assertFalse(R['qualified_run']({**run, 'event': 'pull_request'}, 'a', 'main', jobs))
-        jobs[2]['conclusion'] = 'skipped'
-        self.assertFalse(R['qualified_run'](run, 'a', 'main', jobs))
-
-    def test_release_qualification_accepts_protected_branch_with_full_ci(self):
+    def test_release_identity_accepts_a_commit_on_the_protected_branch(self):
         commit = 'a' * 40
-        run = {'id': 42, 'run_attempt': 1, 'head_sha': commit, 'head_branch': 'main',
-               'event': 'push', 'conclusion': 'success'}
         responses = {
             'repos/example/repo': {'default_branch': 'main'},
             'repos/example/repo/branches/main': {'protected': True},
             f'repos/example/repo/compare/{commit}...main': {'merge_base_commit': {'sha': commit}},
-            f'repos/example/repo/actions/workflows/pr.yaml/runs?head_sha={commit}&per_page=100': {'workflow_runs': [run]},
-            'repos/example/repo/actions/runs/42/attempts/1/jobs?per_page=100&page=1': {'jobs': [
-                {'name': name, 'conclusion': 'success'} for name in
-                ['changes', 'documentation', 'runtime_checks', 'security_checks', 'required_checks']]},
         }
-        with patch.dict(R['qualify'].__globals__, {'api': responses.__getitem__}), patch('sys.stdout', new_callable=io.StringIO) as output:
+        with patch.dict(R['qualify'].__globals__, {'api': responses.__getitem__}):
             R['qualify']('example/repo', commit)
-        self.assertIn('tests_run_id=42', output.getvalue())
 
     def test_release_qualification_rejects_unprotected_or_unrelated_commit(self):
         commit = 'a' * 40

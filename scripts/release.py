@@ -2,7 +2,7 @@
 # Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
 # SPDX-License-Identifier: Apache-2.0
 
-"""Qualify release commits and publish the saved six-package candidate."""
+"""Check release identity and publish the saved six-package candidate."""
 
 import argparse
 import gzip
@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+from urllib.parse import quote
 
 SPEC = importlib.util.spec_from_file_location('release_security', Path(__file__).with_name('security.py'))
 SECURITY = importlib.util.module_from_spec(SPEC)
@@ -26,14 +27,6 @@ def pages(path):
     return [item for page in api(path, '--paginate', '--slurp') for item in page]
 
 
-def qualified_run(run, commit, branch, jobs):
-    expected = {'changes', 'documentation', 'runtime_checks', 'security_checks', 'required_checks'}
-    by_name = {job['name']: job for job in jobs}
-    return (run['head_sha'] == commit and run['head_branch'] == branch and
-            run['event'] in {'push', 'workflow_dispatch'} and run['conclusion'] == 'success' and
-            expected <= by_name.keys() and all(by_name[name]['conclusion'] == 'success' for name in expected))
-
-
 def check_tag(tag, commit):
     if not SECURITY.VERSION.fullmatch(tag):
         raise ValueError('Invalid release tag')
@@ -45,26 +38,12 @@ def check_tag(tag, commit):
 
 def qualify(repository, commit):
     branch = api(f'repos/{repository}')['default_branch']
-    info = api(f'repos/{repository}/branches/{branch}')
-    if not info['protected']:
+    info = api(f'repos/{repository}/branches/{quote(branch, safe="")}')
+    if info.get('protected') is not True:
         raise ValueError('The default branch is not protected')
-    comparison = api(f'repos/{repository}/compare/{commit}...{branch}')
+    comparison = api(f'repos/{repository}/compare/{commit}...{quote(branch, safe="")}')
     if comparison['merge_base_commit']['sha'] != commit:
         raise ValueError('The release commit is not on the default branch')
-    runs = api(f'repos/{repository}/actions/workflows/pr.yaml/runs?head_sha={commit}&per_page=100')
-    for workflow in runs['workflow_runs']:
-        jobs = []
-        page = 1
-        while True:
-            batch = api(f"repos/{repository}/actions/runs/{workflow['id']}/attempts/{workflow['run_attempt']}/jobs?per_page=100&page={page}")['jobs']
-            jobs.extend(batch)
-            if len(batch) < 100:
-                break
-            page += 1
-        if qualified_run(workflow, commit, branch, jobs):
-            print(f"release_branch={branch}\ntests_run_id={workflow['id']}")
-            return
-    raise ValueError('The release commit needs a successful full default-branch Tests run')
 
 
 def advances_latest(tag, releases):

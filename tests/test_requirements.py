@@ -24,17 +24,18 @@ class RequirementTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(self.content)
 
-    def test_changed_inventory_is_rejected(self):
-        (self.root / "docs/requirements.txt").write_text("pyyaml==6.0.3\n")
-        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, self.content.removeprefix(REQUIREMENTS["HEADER"]))):
-            with self.assertRaisesRegex(ValueError, "Stale security inventory: docs/requirements.txt"):
-                REQUIREMENTS["check"](self.root)
-
-    def test_missing_inventory_is_rejected(self):
-        (self.root / "tests/requirements.txt").unlink()
-        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, self.content.removeprefix(REQUIREMENTS["HEADER"]))):
-            with self.assertRaisesRegex(ValueError, "Stale security inventory: tests/requirements.txt"):
-                REQUIREMENTS["check"](self.root)
+    def test_changed_or_missing_inventory_is_rejected(self):
+        path = self.root / "docs/requirements.txt"
+        exported = self.content.removeprefix(REQUIREMENTS["HEADER"])
+        for content in ("pyyaml==6.0.3\n", None):
+            with self.subTest(content=content):
+                if content is None:
+                    path.unlink()
+                else:
+                    path.write_text(content)
+                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, exported)):
+                    with self.assertRaisesRegex(ValueError, "Stale security inventory: docs/requirements.txt"):
+                        REQUIREMENTS["check"](self.root)
 
     def test_failed_export_preserves_existing_inventories(self):
         before = {name: (self.root / name).read_bytes() for name in REQUIREMENTS["EXPORTS"]}

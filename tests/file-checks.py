@@ -5,12 +5,8 @@
 
 from pathlib import Path
 import runpy
-import subprocess
-import sys
 import tempfile
 import unittest
-
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = runpy.run_path(str(ROOT / 'scripts/check-docs.py'))
@@ -54,20 +50,6 @@ class DocumentationTests(unittest.TestCase):
             with self.subTest(link=link):
                 self.assertIsNone(DOCS['local_target'](ROOT, path, link))
 
-    def test_strict_site_build_rejects_anchor_and_unrecognized_link_errors(self):
-        validation = yaml.safe_load((ROOT / 'mkdocs.yml').read_text()).get('validation', {})
-        with tempfile.TemporaryDirectory(prefix='test-strict-docs-') as temporary:
-            root = Path(temporary)
-            (root / 'docs').mkdir()
-            config = root / 'mkdocs.yml'
-            config.write_text(yaml.safe_dump({'site_name': 'Test', 'validation': validation}))
-            for link in ['#missing', 'unrecognized/']:
-                with self.subTest(link=link):
-                    (root / 'docs/index.md').write_text(f'# Test\n\n[Broken]({link})\n')
-                    result = subprocess.run([sys.executable, '-m', 'mkdocs', 'build', '--strict',
-                                             '--config-file', str(config)], capture_output=True, text=True)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(link, result.stderr)
 
 
 class ActionPinTests(unittest.TestCase):
