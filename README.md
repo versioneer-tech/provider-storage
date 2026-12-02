@@ -1,6 +1,7 @@
-# <img src="docs/imgs/logo.png" height="48" alt="Versioneer logo" /> Provider Storage
+# <img src="docs/imgs/logo.png" height="48" alt="Versioneer logo" /> Provider Datalab
 
 [![Tests](https://github.com/versioneer-tech/provider-storage/actions/workflows/pr.yaml/badge.svg?branch=main&event=push)](https://github.com/versioneer-tech/provider-storage/actions/workflows/pr.yaml)
+[![Package version](https://img.shields.io/github/v/tag/versioneer-tech/provider-storage?include_prereleases&sort=semver&label=package)](https://github.com/versioneer-tech/provider-datalab/pkgs/container/provider-storage%2Fapi)
 [![License](https://img.shields.io/github/license/versioneer-tech/provider-storage)](LICENSE)
 
 Provider Storage provisions S3 buckets and consumer credentials on MinIO,
