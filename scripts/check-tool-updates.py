@@ -12,6 +12,8 @@ import re
 import sys
 import urllib.request
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -51,6 +53,35 @@ def main():
     except (OSError, ValueError) as error:
         item['error'] = str(error)
     results.append(item)
+    for name, spec in json.loads((ROOT / 'scripts/components.json').read_text())['artifacts'].items():
+        item = {'tool': name, 'current': spec['url'].rsplit('/', 1)[-1]}
+        try:
+            if name != 'crossplane-chart':
+                raise ValueError('No upstream artifact version source')
+            index = yaml.safe_load(fetch('https://charts.crossplane.io/stable/index.yaml', False))
+            item['latest'] = next(chart['version'] for chart in index['entries']['crossplane']
+                                  if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', chart['version']))
+        except (OSError, ValueError, KeyError, StopIteration, yaml.YAMLError) as error:
+            item['error'] = str(error)
+        results.append(item)
+    hooks = yaml.safe_load((ROOT / '.pre-commit-config.yaml').read_text())
+    for spec in hooks['repos']:
+        if spec['repo'] == 'local':
+            continue
+        item = {'tool': spec['repo'], 'current': spec['rev']}
+        try:
+            repository = spec['repo'].removeprefix('https://github.com/')
+            release = fetch('https://api.github.com/repos/' + repository + '/releases/latest')
+            ref = fetch('https://api.github.com/repos/' + repository + '/git/ref/tags/' + release['tag_name'])['object']
+            if ref['type'] == 'tag':
+                ref = fetch(ref['url'])['object']
+            if ref['type'] != 'commit':
+                raise ValueError('Hook release does not resolve to a commit')
+            item.update(latest=release['tag_name'], latest_commit=ref['sha'],
+                        update_available=ref['sha'] != spec['rev'])
+        except (OSError, ValueError, KeyError) as error:
+            item['error'] = str(error)
+        results.append(item)
     args.reports.mkdir(parents=True, exist_ok=False)
     (args.reports / 'updates.json').write_text(json.dumps({'checked_at': datetime.now(UTC).isoformat(), 'tools': results}, indent=2) + '\n')
     lines = ['# Tool updates', '', 'Review versions and upstream checksums before changing the tool manifest.', '',

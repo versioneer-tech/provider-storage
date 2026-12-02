@@ -22,6 +22,8 @@ class CheckSelectionTests(unittest.TestCase):
                     "README.md",
                     "docs/index.md",
                     "mkdocs.yml",
+                    "docs/imgs/logo.png",
+                    "docs/imgs/favicon.ico",
                 ]
             )
         )
@@ -36,11 +38,32 @@ class CheckSelectionTests(unittest.TestCase):
             ".github/workflows/pr.yaml",
             "unknown.txt",
             "docs/requirements.txt",
+            "docs/requirements.in",
+            "docs/check.py",
+            "docs/run.sh",
+            "docs/fixtures/input.yaml",
+            "docs/fixtures/input.png",
+            "docs/unknown.png",
+            "docs/package.json",
+            "docs/uv.lock",
+            "docs/unknown.txt",
             "pyproject.toml",
             "uv.lock",
         ]:
             with self.subTest(path=path):
                 self.assertFalse(CHECKS["documentation_only"](["README.md", path]))
+
+    def test_move_from_runtime_to_docs_requires_full_checks(self):
+        def git(*arguments):
+            if arguments[0] == "rev-parse":
+                return b"1234\n"
+            if arguments[0] == "diff":
+                self.assertIn("--no-renames", arguments)
+                return b"scripts/check.py\0docs/check.md\0"
+            return b""
+
+        with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
+            self.assertFalse(CHECKS["select_checks"]("main"))
 
     def test_untracked_code_requires_full_checks(self):
         def git(*arguments):

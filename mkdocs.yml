@@ -25,11 +25,15 @@ nav:
       - ADR-004 OVHcloud S3 Backend: architecture/0004-add-an-ovhcloud-s3-backend.md
       - ADR-005 CloudFerro Project Boundaries: architecture/0005-add-a-cloudferro-s3-backend.md
       - ADR-006 Standalone IAM Bootstrap: architecture/0006-use-one-standalone-iam-bootstrap-script.md
+  - Security: https://github.com/versioneer-tech/provider-storage/blob/main/SECURITY.md
 plugins:
   - search
   - mike
 markdown_extensions:
   - admonition
+  - pymdownx.superfences
+  - toc:
+      permalink: true
 theme:
   name: material
   language: en
@@ -43,5 +47,11 @@ theme:
     - scheme: default
       primary: white
 extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/versioneer-tech/provider-storage
+    - icon: fontawesome/solid/globe
+      name: Versioneer
+      link: https://versioneer.at/
   version:
     provider: mike

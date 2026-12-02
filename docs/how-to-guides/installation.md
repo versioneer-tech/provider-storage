@@ -74,9 +74,6 @@ reconciliation to 10 per second, sanitizes Secret data, and has a 1 GiB memory
 limit. Keep each Provider's and Function's `runtimeConfigRef` when applying
 these settings. Manage shared packages and runtime configs under one owner.
 
-The build and test workflows use Crossplane CLI 2.4.1. The CLI has a separate
-release cycle; renders and schema checks target Crossplane 2.4.4.
-
 ## 1. Install backend dependencies
 
 For cloud backends, follow [Cloud IAM bootstrap](cloud-iam-bootstrap.md) to

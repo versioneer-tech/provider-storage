@@ -6,12 +6,14 @@
 
 import argparse
 import subprocess
+from pathlib import PurePosixPath
 
 
 def documentation_only(paths):
     return bool(paths) and all(
         path.endswith(".md") or path == "mkdocs.yml" or
-        (path.startswith("docs/") and not path.startswith("docs/requirements"))
+        (path.startswith("docs/imgs/") and PurePosixPath(path).suffix.lower() in
+         {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico"})
         for path in paths
     )
 

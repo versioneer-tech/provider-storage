@@ -80,7 +80,7 @@ def main():
             raise ValueError('Offline package cache key collision')
         # Active revisions still need their cache entries while packages change.
         payloads = {**previous, **payloads}
-        kube('apply', '-f', '-', body={'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {
+        kube('apply', '--server-side', '-f', '-', body={'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {
             'name': 'test-storage-candidate', 'namespace': namespace}, 'binaryData': payloads})
         deployment = json.loads(kube('get', 'deployment/crossplane', '-n', namespace, '-o', 'json'))
         pod = deployment['spec']['template']['spec']

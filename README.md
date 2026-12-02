@@ -1,4 +1,4 @@
-<h1><img src="docs/imgs/logo.png" height="48" alt="Versioneer logo" /> Provider Storage</h1>
+# <img src="docs/imgs/logo.png" height="48" alt="Versioneer logo" /> Provider Storage
 
 [![Tests](https://github.com/versioneer-tech/provider-storage/actions/workflows/pr.yaml/badge.svg?branch=main&event=push)](https://github.com/versioneer-tech/provider-storage/actions/workflows/pr.yaml)
 [![License](https://img.shields.io/github/license/versioneer-tech/provider-storage)](LICENSE)
@@ -50,7 +50,9 @@ Applications use the S3 credentials in `workspace/alice` and must reload them
 during credential rollover. Operators must configure the backend and controller
 credentials before users create Storage resources.
 
-## Get started
+<a id="get-started"></a>
+
+## Documentation
 
 [Read the documentation online](https://versioneer-tech.github.io/provider-storage/),
 or use the guides in this checkout:
@@ -77,6 +79,7 @@ and does not run upstream install scripts.
 From the repository root:
 
 ```bash
+uv sync --locked
 uv run --locked python scripts/install-tools.py
 export PATH="$PWD/build/tools:$PATH"
 export DOCKER_CONFIG="$PWD/build/security-registry"
@@ -87,7 +90,12 @@ uv manages `.venv` and installs the locked dependencies. `--locked` rejects a
 stale lockfile; source builds are disabled. Public image checks use the separate
 Docker configuration.
 
-### Build
+Install the file checks as a pre-commit hook with
+`uv run --locked pre-commit install`. Hooks use the locked project environment.
+
+<a id="build"></a>
+
+### Build and run
 
 Edit `composition/`, then generate all five backend Compositions:
 
@@ -162,6 +170,11 @@ for update schedules. Review fixture values before changing secret exclusions.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [release procedure](SECURITY.md#release-procedure).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for supported releases, private reports, and
+the scope of security checks.
 
 ## License
 

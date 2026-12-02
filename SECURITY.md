@@ -1,5 +1,12 @@
 # Security policy
 
+## Supported releases
+
+Security fixes target the latest stable release. Release candidates are for
+testing. The default daily scan selects the latest stable release and the newest
+RC for a newer version, or the newest RC when there is no stable release.
+Manual scans can select older published tags. Unknown tags fail selection.
+
 ## Report a vulnerability
 
 Send private reports to `oss@versioneer.at` or use GitHub's private vulnerability
@@ -7,13 +14,6 @@ reporting form. Include the affected release or commit, reproduction steps,
 expected and actual behavior, and possible impact. Do not send credentials,
 private data, or complete cluster logs. Maintainers coordinate a fix and
 public disclosure with the reporter. Response times depend on availability.
-
-## Supported releases
-
-Security fixes target the latest stable release. Release candidates are for
-testing. The default daily scan selects the latest stable release and the newest
-RC for a newer version, or the newest RC when there is no stable release.
-Manual scans can select older published tags. Unknown tags fail selection.
 
 ## Checks and coverage
 
@@ -111,7 +111,8 @@ digest changes together and handle majors separately. Tags without a known
 version pattern receive a digest check only.
 
 The [weekly tool report](.github/workflows/tool-updates.yaml) checks tool releases
-and the selected Python series. Hooks are local and use the uv project.
+and the selected Python series, chart versions, and external hook revisions.
+Hooks use the locked uv project; their repository definitions are pinned to full SHAs.
 Tool versions and checksums are in [tools.json](scripts/tools.json); verify
 upstream checksums before updates. Image and chart pins are in
 [components.json](scripts/components.json) and the deployment manifests. Run
