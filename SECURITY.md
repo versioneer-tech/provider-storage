@@ -71,11 +71,11 @@ Maintainers must assess failed daily scans.
 
 ### Temporary upstream image exceptions
 
-The [exception policy](scripts/vulnerability-exceptions.json) covers upstream
-images with no patched package release. It records one owner, reason,
-mitigation, tracking link, and acceptance period, with exact immutable Linux
-AMD64 image references and upstream evidence. Current exceptions run from
-2026-12-01 until 2026-12-31. Dates use `YYYY-MM-DD`; the start date is included
+The [exception policy](scripts/vulnerability-exceptions.json) covers the listed
+upstream images, including the pinned rclone runtime image. It records one
+owner, reason, mitigation, tracking link, and acceptance period, with exact
+immutable Linux AMD64 image references and upstream evidence. Current exceptions
+run from 2026-12-01 until 2026-12-31. Dates use `YYYY-MM-DD`; the start date is included
 and the expiry date is excluded (UTC).
 
 Active image exceptions accept all blocking vulnerability findings, including

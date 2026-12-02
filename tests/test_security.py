@@ -202,17 +202,16 @@ class PolicyTests(unittest.TestCase):
                     'files': {'vulnerability-exceptions.json': saved}}, Path('reports'), [])
 
     def test_publication_reapplies_image_exceptions_and_current_date_to_raw_reports(self):
-        records = S['load_exceptions']()
-        reference = next(iter(records))
         policy_hash = S['checksum'](ROOT / 'scripts/vulnerability-exceptions.json')
         summary = {'exceptions_sha256': policy_hash, 'files': {'vulnerability-exceptions.json': policy_hash}}
-        images = [{'immutable': reference, 'usage': 'runtime'}]
+        images = [{'immutable': reference, 'usage': 'runtime'} for reference in S['load_exceptions']()]
         with tempfile.TemporaryDirectory() as temporary:
             reports = Path(temporary)
             source = report()
             source['Results'][0]['Vulnerabilities'] = []
             (reports / 'source.json').write_text(json.dumps(source))
-            (reports / 'external-00.json').write_text(json.dumps(report('CRITICAL')))
+            for index in range(len(images)):
+                (reports / f'external-{index:02d}.json').write_text(json.dumps(report('CRITICAL')))
             S['verify_scan_policy'](summary, reports, images, date(2026, 12, 1))
             for today in (date(2026, 11, 30), date(2026, 12, 31)):
                 with self.assertRaisesRegex(ValueError, 'expired exceptions'):
