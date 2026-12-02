@@ -1,7 +1,9 @@
 # Tests
 
 The unit suite checks Composition output and local helpers. It uses Docker
-for function calls and renders, and needs no Kubernetes cluster.
+for function calls and renders across all five backends, and needs no Kubernetes
+cluster. The CI integration profile tests MinIO in Kind. Cloud S3 access needs
+the corresponding backend integration profile.
 
 ## Select checks
 
@@ -14,7 +16,8 @@ uv run --locked python scripts/ci-checks.py --base main
 
 [GitHub Actions](../.github/workflows/pr.yaml) defines the required checks.
 Without `--head`, the comparison includes committed, staged, unstaged, and
-untracked changes. Use `--head` to compare two commits. Missing refs and empty
+untracked changes. Staged and unstaged paths are checked separately, including
+edits that cancel each other. Use `--head` to compare two commits. Missing refs and empty
 comparisons select full checks. Manual CI runs use the full suite.
 
 Use the [local commands](../README.md#checks). For `docs_only=true`, run file
@@ -22,10 +25,14 @@ and documentation checks. Otherwise add full units and applicable integration
 profiles. CI runs MinIO; cloud profiles need operator bootstrap and credentials.
 The [security policy](../SECURITY.md) defines candidate and release gates.
 
+File checks include Markdown lint with `.markdownlint.json`. The generated API
+reference keeps crdoc's heading layout and HTML tables through file-specific
+exceptions. Existing line wrapping is preserved.
+
 ## Unit suite
 
-Use the [development setup](../README.md#setup). Renders and schemas use the
-locked Crossplane runtime and backend provider/function images. Full units
+Use the [Docker unit checks](../README.md#docker-unit-checks). Renders and schemas
+use the locked Crossplane runtime and backend provider/function images. Full units
 also check security policy and release selection, and scan test dependencies.
 
 The suite checks all five backends. To investigate a failure, pass backend

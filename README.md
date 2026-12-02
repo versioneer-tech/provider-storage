@@ -19,6 +19,24 @@ Use Crossplane 2.4.4 or later in the v2 series. The
 [installation guide](docs/how-to-guides/installation.md#dependency-baseline)
 lists the provider and function versions and the shared runtime settings.
 
+<a id="get-started"></a>
+
+## Documentation
+
+[Read the documentation online](https://versioneer-tech.github.io/provider-storage/),
+or use the guides in this checkout:
+
+| Task | Guide |
+| --- | --- |
+| Compare access rules and limits | [Backend differences](docs/how-to-guides/backend_differences.md#backend-limits) |
+| Install packages and backend dependencies | [Installation](docs/how-to-guides/installation.md) |
+| Prepare cloud controller credentials | [Cloud IAM bootstrap](docs/how-to-guides/cloud-iam-bootstrap.md) |
+| Create buckets and reload consumer credentials | [Use Storage](docs/how-to-guides/usage_concepts.md#credentials) |
+| Check readiness and S3 access | [Verify provisioning](docs/how-to-guides/usage_concepts.md#verify-provisioning) |
+| Remove buckets or a Storage | [Deletion behavior](docs/how-to-guides/backend_differences.md#deletion-behavior) |
+| Request and grant bucket access | [Permissions](docs/how-to-guides/permissions.md) |
+| Look up resource fields | [API reference](docs/reference-guides/api.md) |
+
 After [installation](docs/how-to-guides/installation.md), save this example
 as `storage.yaml`. It creates one MinIO bucket in the `workspace` namespace:
 
@@ -46,49 +64,41 @@ kubectl get storage team-wonderland -n workspace
 kubectl describe secret alice -n workspace
 ```
 
-Applications use the S3 credentials in `workspace/alice` and must reload them
-during credential rollover. Operators must configure the backend and controller
-credentials before users create Storage resources.
-
-<a id="get-started"></a>
-
-## Documentation
-
-[Read the documentation online](https://versioneer-tech.github.io/provider-storage/),
-or use the guides in this checkout:
-
-| Task | Guide |
-| --- | --- |
-| Compare access rules and limits | [Backend differences](docs/how-to-guides/backend_differences.md) |
-| Install packages and backend dependencies | [Installation](docs/how-to-guides/installation.md) |
-| Prepare cloud controller credentials | [Cloud IAM bootstrap](docs/how-to-guides/cloud-iam-bootstrap.md) |
-| Create buckets, rotate credentials, and check provisioning | [Use Storage](docs/how-to-guides/usage_concepts.md) |
-| Request and grant bucket access | [Permissions](docs/how-to-guides/permissions.md) |
-| Look up resource fields | [API reference](docs/reference-guides/api.md) |
+Applications use the S3 credentials in `workspace/alice` and must
+[reload them during credential rollover](docs/how-to-guides/usage_concepts.md#credentials).
+Operators must configure the backend and controller credentials before users
+create Storage resources. Check [readiness and S3 access](docs/how-to-guides/usage_concepts.md#verify-provisioning)
+before use; resource readiness alone does not prove access.
 
 Backend examples are in [`examples/overlays`](examples/overlays).
 
 ## Development
 
-Use Linux AMD64, uv, Python 3.13, Docker, Git, and `jq`. Review
-`scripts/tools.json` before setup; the installer checks its archive checksums
-and does not run upstream install scripts.
+Use this local workflow:
+
+| Work | Environment |
+| --- | --- |
+| Generate files, preview documentation, and run file checks | Host tools |
+| Run the full unit suite | Host tools and temporary Docker containers; no Kubernetes cluster |
+| Run the provider and test reconciliation and S3 access | Dedicated Kind cluster (Kubernetes in Docker) |
+
+Use Linux AMD64, uv, Python 3.13, and Git. Unit and integration checks also
+need Docker and `jq`. Review the pinned downloads in
+[`scripts/tools.json`](scripts/tools.json) before installation.
 
 ### Setup
 
-From the repository root:
+Install the host tools from the repository root:
 
 ```bash
 uv sync --locked
-uv run --locked python scripts/install-tools.py
-export PATH="$PWD/build/tools:$PATH"
-export DOCKER_CONFIG="$PWD/build/security-registry"
-mkdir -p "$DOCKER_CONFIG"
+uv run --locked python scripts/install-tools.py actionlint gitleaks crdoc
 ```
 
-uv manages `.venv` and installs the locked dependencies. `--locked` rejects a
-stale lockfile; source builds are disabled. Public image checks use the separate
-Docker configuration.
+uv installs the locked Python dependencies in `.venv`; `--locked` rejects a
+stale lockfile. The installer puts `actionlint` (workflow checks), `gitleaks`
+(secret checks), and `crdoc` (API generation) in `build/tools`. It verifies
+archive checksums and does not run upstream install scripts.
 
 Install the file checks as a pre-commit hook with
 `uv run --locked pre-commit install`. Hooks use the locked project environment.
@@ -106,8 +116,15 @@ uv run --locked python scripts/build-api-docs.py
 
 Include the generated files in the same change. The API reference comes from
 `xrd.yaml`. See [Composition sources](composition/README.md) for the pipeline.
+Preview the documentation with `uv run --locked mkdocs serve`.
+
+To run the provider locally, use the
+[MinIO integration workflow](#kind-integration-checks). It installs Crossplane,
+the backend providers, and MinIO in Kind, then tests bucket access.
 
 ### Checks
+
+#### Host checks
 
 Select checks with the known PR base commit, or the target branch:
 
@@ -118,33 +135,62 @@ uv run --locked bash tests/checks.bash
 
 The comparison includes staged, unstaged, and untracked changes. Missing refs,
 empty comparisons, dependencies, fixtures, CI, and unknown files select full
-checks. For `docs_only=false`, also run:
+checks.
+
+#### Docker unit checks
+
+For `docs_only=false`, install the additional test tools and run the full suite:
 
 ```bash
+uv run --locked python scripts/install-tools.py crossplane dyff yq crane trivy
+export PATH="$PWD/build/tools:$PATH"
+export DOCKER_CONFIG="$PWD/build/security-registry"
+mkdir -p "$DOCKER_CONFIG"
 docker ps
 uv run --locked bash tests/unit.bash
 ```
 
+`PATH` selects the pinned test tools. The separate Docker configuration keeps
+public image checks independent of your registry login.
+
+Crossplane renders resources; `dyff` and `yq` compare output. `crane` reads
+package metadata, and `trivy` scans dependencies. A successful run ends with
+`All Composition unit tests passed.`
+
 Run all five backends; backend filters are for investigating failures. See
 [test coverage](tests/README.md) for checks, fixtures, and scan limits.
+The suite removes its temporary containers and Docker network on exit.
 
-Run the applicable [integration profiles](tests/integration/README.md) after
-units pass. For the dedicated local Kind target, use a separate kubeconfig:
+#### Kind integration checks
+
+After the Docker unit checks pass, run the MinIO profile in the same shell:
 
 ```bash
+uv run --locked python scripts/install-tools.py kind kubectl helm
 export KUBECONFIG="$PWD/build/provider-storage-it.kubeconfig"
 uv run --locked bash tests/integration/create-cluster.bash
 uv run --locked bash tests/integration/run.bash minio
 ```
 
-The script reuses the dedicated cluster or creates it if absent. Check the
-target first. Cloud profiles need controller Secrets and a test account.
+The setup script starts stopped nodes, reuses the dedicated cluster, or creates
+it if absent. It writes the separate kubeconfig above and uses context
+`kind-provider-storage-it`. Check the target and get the operator's approval
+before creating a cluster.
+
+MinIO runs in Kind and needs no cloud account. All
+[integration profiles](tests/integration/README.md) use this Kind cluster.
+Cloud profiles also use cloud services and need controller Secrets and a test
+account. The runner leaves the cluster and main
+test resources available for inspection and another run.
 Remove test resources or stop the cluster only when its operator directs you.
 
-CI runs file checks on every change. Runtime changes also run full units,
-MinIO integration, six-package installation in Kind, and production security
-scans. Manual Tests runs select all checks. The final `required_checks` job
-rejects failures, cancellations, and unexpected skips. See [SECURITY.md](SECURITY.md).
+The [Tests workflow](.github/workflows/pr.yaml) defines file checks for every
+change. Runtime changes select units for all five backends, MinIO integration,
+six-package installation in Kind, and production security scans. Cloud access
+needs separate backend integration runs. Manual Tests runs select all checks.
+The final `required_checks` job rejects failures, cancellations, and unexpected
+skips. These definitions do not verify hosted branch-rule enforcement. See
+[SECURITY.md](SECURITY.md).
 
 ### Maintain dependencies
 

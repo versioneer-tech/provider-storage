@@ -38,8 +38,12 @@ def select_checks(base, head=None):
             for ref in refs
         ]
         # Include both paths of a rename so moved runtime files still require tests.
-        changed = git("diff", "--name-only", "--no-renames", "-z", *revisions, "--")
+        comparison = revisions if head is not None else [revisions[0], "HEAD"]
+        changed = git("diff", "--name-only", "--no-renames", "-z", *comparison, "--")
         if head is None:
+            # Separate paths keep an unstaged reversal from hiding a staged change.
+            changed += git("diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--")
+            changed += git("diff", "--name-only", "--no-renames", "-z", "--")
             changed += git("ls-files", "--others", "--exclude-standard", "-z")
     except subprocess.CalledProcessError:
         return False

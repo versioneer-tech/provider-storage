@@ -70,23 +70,14 @@ MinIO and CloudFerro test lifecycle deletion in bucket `a`. MinIO also checks:
 
 ## Prepare the cluster
 
-Use the [development setup](../../README.md#setup) for the frozen dependencies
-and verified tools.
-Run the full [unit suite](../README.md#unit-suite) before cluster tests:
+Complete the [host setup](../../README.md#setup) and
+[Docker unit checks](../../README.md#docker-unit-checks) before cluster tests.
+Use the [Kind integration workflow](../../README.md#kind-integration-checks)
+to install tools, prepare the cluster, and run MinIO.
 
-```bash
-uv run --locked bash tests/unit.bash
-```
-
-Get the operator's approval before creating the test cluster:
-
-```bash
-export KUBECONFIG="$PWD/build/provider-storage-it.kubeconfig"
-uv run --locked bash tests/integration/create-cluster.bash
-```
-
-The command creates or reuses the cluster and creates its namespaces. Use a
-separate `KUBECONFIG` file; the script requires it.
+The setup script starts stopped nodes or creates the cluster and its namespaces.
+Get the operator's approval before creating a cluster. Use a separate
+`KUBECONFIG` file; the script requires it.
 Reuse this cluster during a validation cycle. Remove it only when the
 operator directs you to do so.
 

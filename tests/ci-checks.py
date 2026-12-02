@@ -6,6 +6,7 @@
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -73,6 +74,38 @@ class CheckSelectionTests(unittest.TestCase):
 
         with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
             self.assertFalse(CHECKS["select_checks"]("HEAD"))
+
+    def test_unstaged_reversal_cannot_hide_staged_runtime_changes(self):
+        with tempfile.TemporaryDirectory(prefix="test-check-selection-") as temporary:
+            subprocess.run(["git", "clone", "--quiet", "--shared", str(SCRIPT.parents[1]), temporary],
+                           check=True, capture_output=True)
+            root = Path(temporary)
+            runtime = root / "xrd.yaml"
+            original = runtime.read_bytes()
+            runtime.write_bytes(original + b"\n# Test runtime change.\n")
+            subprocess.run(["git", "add", "xrd.yaml"], cwd=root, check=True)
+            runtime.write_bytes(original)
+            with (root / "README.md").open("a") as stream:
+                stream.write("\nTest documentation change.\n")
+
+            def git(*arguments):
+                return subprocess.run(["git", *arguments], cwd=root, check=True,
+                                      capture_output=True).stdout
+
+            with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
+                self.assertFalse(CHECKS["select_checks"]("HEAD"))
+
+    def test_explicit_head_ignores_local_changes(self):
+        def git(*arguments):
+            if arguments[0] == "rev-parse":
+                return b"1234\n"
+            self.assertEqual(arguments[0], "diff")
+            self.assertNotIn("--cached", arguments)
+            self.assertEqual(arguments[-3:], ("1234", "1234", "--"))
+            return b"README.md\0"
+
+        with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
+            self.assertTrue(CHECKS["select_checks"]("main", "HEAD"))
 
     def test_empty_or_unavailable_comparison_requires_full_checks(self):
         for arguments in [

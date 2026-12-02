@@ -1,4 +1,5 @@
 <!-- Generated from xrd.yaml with scripts/build-api-docs.py. -->
+<!-- markdownlint-disable MD022 MD025 MD033 -->
 
 # API Reference
 
@@ -13,7 +14,7 @@ Resource Types:
 - [Storage](#storage)
 
 ## Storage
-<sup><sup>[↩ Parent](#versioneeratv1 )</sup></sup>
+<sup><sup>[↩ Parent](#versioneeratv1)</sup></sup>
 
 <table>
     <thead>

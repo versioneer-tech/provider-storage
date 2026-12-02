@@ -17,16 +17,16 @@ public disclosure with the reporter. Response times depend on availability.
 
 ## Checks and coverage
 
-The [Tests workflow](.github/workflows/pr.yaml) uses the
-[local check commands](README.md#checks). Code changes require full units,
-MinIO integration, installation of a saved six-package candidate in Kind, and
+The [Tests workflow](.github/workflows/pr.yaml) defines the
+[local check commands](README.md#checks). Code changes select units for all five
+backends, MinIO integration, installation of a saved six-package candidate in Kind, and
 production security checks. Documentation changes require file and documentation
 checks. Manual runs select all checks. The final `required_checks` job rejects
 failures, cancellations, and skips outside the selected documentation path.
 
 | Input | Check |
 | --- | --- |
-| Current source | Generated Compositions and API reference, local Markdown links, strict MkDocs, Python lint, workflow syntax, copyright, and redacted Gitleaks scan. Git history is outside this scan. |
+| Current source | Generated Compositions and API reference, Markdown lint and local links, strict MkDocs, Python lint, workflow syntax, copyright, and redacted Gitleaks scan. Git history is outside this scan. |
 | Build, documentation, and scan dependencies | Locked uv dependencies, hashed scan exports, Trivy inventory, and native pip-audit checks. |
 | Six Configuration archives | Checksums, OCI manifest digests, exact metadata and embedded resources, and package consumer checks in Kind. |
 | Runtime images | Pinned providers, functions, Crossplane, and lifecycle image; OS, language dependencies, and Go standard libraries detected by Trivy on Linux AMD64. |
@@ -95,11 +95,13 @@ Synthetic secret fixtures have file-specific scanner rules and whole-file
 checksums in [secret-fixtures.json](scripts/secret-fixtures.json). Review the
 values before changing that list. A changed fixture loses its exclusion.
 
-GitHub secret scanning, push protection, Dependabot alerts and security updates,
-and private vulnerability reporting are enabled in the repository settings.
+The repository settings check on 2026-12-01 found GitHub secret scanning,
+push protection, Dependabot alerts and security updates, and private vulnerability
+reporting enabled.
 Non-provider patterns and validity checks are not enabled. Gitleaks checks
 current source files in CI.
-New workflow gates take effect after their definitions reach the default branch.
+Workflow definitions alone do not verify current hosted settings, branch-rule
+scope, bypasses, or successful runs.
 
 ## Dependency maintenance
 
@@ -125,6 +127,7 @@ Actions to SHAs, images use digests, and Python installs use fixed hashes.
 After [setup](README.md#setup), use a new directory for each run:
 
 ```bash
+uv run --locked python scripts/install-tools.py crossplane crane trivy
 run_dir="$(mktemp -d "$PWD/build/candidate-check.XXXXXX")"
 export DOCKER_CONFIG="$run_dir/registry"
 mkdir -p "$DOCKER_CONFIG"

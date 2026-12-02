@@ -12,13 +12,14 @@ from urllib.parse import unquote, urlsplit
 import markdown
 
 ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = '/versioneer-tech/provider-storage'
 
 
 class Links(HTMLParser):
     def __init__(self, content):
         super().__init__()
         self.links, self.anchors = [], set()
-        self.feed(markdown.markdown(content, extensions=['toc', 'fenced_code', 'tables']))
+        self.feed(markdown.markdown(content, extensions=['toc', 'admonition', 'pymdownx.superfences', 'tables']))
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
@@ -30,24 +31,52 @@ class Links(HTMLParser):
                 self.links.append(target)
 
 
-def main():
-    names = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd=ROOT).decode().split('\0')
-    paths = sorted({ROOT / name for name in names if name.endswith('.md') and not name.startswith(('.codex/', 'build/'))})
+def local_target(root, path, link):
+    target = urlsplit(link)
+    name = unquote(target.path)
+    fragment = unquote(target.fragment)
+    if target.netloc == 'github.com':
+        if name.rstrip('/') == REPOSITORY and fragment:
+            return root / 'README.md', '' if fragment == 'readme' else fragment
+        for kind in ('blob', 'tree'):
+            prefix = f'{REPOSITORY}/{kind}/main/'
+            if name.startswith(prefix):
+                resolved = (root / name.removeprefix(prefix)).resolve()
+                if not resolved.is_relative_to(root):
+                    raise ValueError(f'path outside repository: {link}')
+                return resolved, fragment
+    if target.scheme or target.netloc:
+        return None
+    return (path.parent / name).resolve() if name else path, fragment
+
+
+def check_links(root, paths):
     documents = {path: Links(path.read_text()) for path in paths if path.is_file()}
     errors = []
     for path, document in documents.items():
         for link in document.links:
-            target = urlsplit(link)
-            if target.scheme or target.netloc:
+            try:
+                target = local_target(root, path, link)
+            except ValueError as error:
+                errors.append(f'{path.relative_to(root)}: {error}')
                 continue
-            resolved = (path.parent / unquote(target.path)).resolve() if target.path else path
+            if target is None:
+                continue
+            resolved, fragment = target
             if not resolved.exists():
-                errors.append(f'{path.relative_to(ROOT)}: missing {link}')
-            elif target.fragment and resolved in documents and unquote(target.fragment) not in documents[resolved].anchors:
-                errors.append(f'{path.relative_to(ROOT)}: missing anchor {link}')
+                errors.append(f'{path.relative_to(root)}: missing {link}')
+            elif fragment and resolved in documents and fragment not in documents[resolved].anchors:
+                errors.append(f'{path.relative_to(root)}: missing anchor {link}')
+    return errors
+
+
+def main():
+    names = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd=ROOT).decode().split('\0')
+    paths = sorted({ROOT / name for name in names if name.endswith('.md') and not name.startswith(('.codex/', 'build/'))})
+    errors = check_links(ROOT, paths)
     if errors:
         raise SystemExit('\n'.join(errors))
-    print(f'Local links and anchors pass in {len(documents)} Markdown files.')
+    print(f'Local links and anchors pass in {len(paths)} Markdown files.')
 
 
 if __name__ == '__main__':

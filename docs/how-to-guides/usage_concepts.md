@@ -95,8 +95,9 @@ kubectl describe storage s-joe -n workspace
 ```
 
 `Synced=True` means reconciliation succeeded. `Ready=True` means the composed
-resources report ready. Check that the consumer Secret has both required
-credential keys:
+resources report ready. Also check the
+[native resource conditions](installation.md#3-verify-the-installation).
+Check that the consumer Secret has both required credential keys:
 
 ```bash
 kubectl describe secret s-joe -n workspace
@@ -105,3 +106,9 @@ kubectl describe secret s-joe -n workspace
 Pass the consumer Secret to the S3 client through its credential settings.
 Use the endpoint and region from the Secret. Verify allowed and denied S3
 operations; resource readiness alone does not prove access.
+
+## Remove buckets or a Storage
+
+Removing a bucket from `spec.buckets`, or deleting its `Storage`, requests
+deletion of backend buckets. Review the
+[backend deletion behavior](backend_differences.md#deletion-behavior) before removal.

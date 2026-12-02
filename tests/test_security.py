@@ -36,6 +36,26 @@ def exceptions(value, os_info=None):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_nested_images_in_both_yaml_suffixes_are_inventoried(self):
+        with tempfile.TemporaryDirectory(prefix='test-image-discovery-') as temporary:
+            root = Path(temporary)
+            for backend in S['PACKAGES'][1:]:
+                directory = root / backend / 'dependencies'
+                directory.mkdir(parents=True)
+                for name in ('functions.yaml', '02-providers.yaml'):
+                    (directory / name).write_text('')
+            kind = root / 'tests/integration/manifests/kind.yaml'
+            kind.parent.mkdir(parents=True)
+            kind.write_text('nodes: []\n')
+            directory = root / 'examples/nested'
+            directory.mkdir(parents=True)
+            expected = []
+            for suffix in ('yaml', 'yml'):
+                reference = f'example.test/image-{suffix}:1'
+                expected.append(reference)
+                (directory / f'pod.{suffix}').write_text(f'image: {reference}\n')
+            self.assertEqual(S['external_images'](root), sorted(expected))
+
     def test_old_ready_pod_does_not_complete_a_runtime_rollout(self):
         deployment = {'metadata': {'generation': 2}, 'spec': {'replicas': 1}, 'status': {
             'observedGeneration': 2, 'replicas': 2, 'updatedReplicas': 1,

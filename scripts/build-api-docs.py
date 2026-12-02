@@ -32,7 +32,10 @@ def render():
         content,
     )
     content = re.sub(r"\n{3,}", "\n\n", content).strip() + "\n"
-    return "<!-- Generated from xrd.yaml with scripts/build-api-docs.py. -->\n\n" + content
+    content = re.sub(r"(\]\(#[^\s)]+)\s+\)", r"\1)", content)
+    # Keep crdoc's heading layout and HTML tables.
+    return ("<!-- Generated from xrd.yaml with scripts/build-api-docs.py. -->\n"
+            "<!-- markdownlint-disable MD022 MD025 MD033 -->\n\n" + content)
 
 
 def main():

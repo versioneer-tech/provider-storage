@@ -16,6 +16,29 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/versioneer-tech/provider-storage'
 
 
+def action_pin_errors(root):
+    errors = []
+
+    def check(value, path):
+        if isinstance(value, dict):
+            reference = value.get('uses')
+            if reference is not None and not (
+                    isinstance(reference, str) and
+                    (reference.startswith('./') or re.fullmatch(r'[^@]+@[0-9a-f]{40}', reference))):
+                errors.append(f'{path.relative_to(root)}: Action needs a full commit pin.')
+            for child in value.values():
+                check(child, path)
+        elif isinstance(value, list):
+            for child in value:
+                check(child, path)
+
+    for path in sorted((root / '.github').rglob('*')):
+        if path.is_file() and path.suffix in {'.yml', '.yaml'}:
+            for document in yaml.safe_load_all(path.read_text()):
+                check(document, path)
+    return errors
+
+
 def main():
     errors = []
 
@@ -53,6 +76,9 @@ def main():
             extensions.update(item)
     require({'admonition', 'pymdownx.superfences'} <= extensions.keys() and
             extensions.get('toc', {}).get('permalink') is True, 'MkDocs needs fences and heading links.')
+    require(all(config.get('validation', {}).get('links', {}).get(key) == 'warn'
+                for key in ('anchors', 'unrecognized_links')),
+            'MkDocs must reject missing anchors and unrecognized links in strict builds.')
     require([next(iter(item)) for item in config.get('nav', [])] ==
             ['Home', 'How-to guides', 'Reference guides', 'Security'], 'MkDocs navigation order differs.')
     require({'Architecture'} <= {next(iter(item)) for item in config['nav'][2]['Reference guides']},
@@ -78,10 +104,7 @@ def main():
         for hook in repo['hooks']:
             require(hook.get('language') == 'system' and hook.get('entry', '').startswith('uv run --locked '),
                     'Hooks must use the locked uv project.')
-    for path in [*ROOT.glob('.github/workflows/*.yaml'), *ROOT.glob('.github/actions/*/action.yaml')]:
-        for reference in re.findall(r'\buses:\s*[\"\']?([^\s\"\']+)', path.read_text()):
-            require(reference.startswith('./') or re.fullmatch(r'[^@]+@[0-9a-f]{40}', reference),
-                    f'{path.relative_to(ROOT)}: Action needs a full commit pin.')
+    errors.extend(action_pin_errors(ROOT))
     security = runpy.run_path(str(ROOT / 'scripts/security.py'))
     for reference in security['external_images'](ROOT):
         require(bool(re.search(r'@sha256:[0-9a-f]{64}$', reference)), f'Image needs a digest: {reference}')

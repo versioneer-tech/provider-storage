@@ -163,7 +163,7 @@ def external_images(source, scope="all"):
     references.update(node["image"] for node in kind["nodes"])
     for directory in ("tests/integration", "tests/vcluster", "tests/s3", "examples"):
         for path in (source / directory).rglob("*"):
-            if not path.is_file() or path.suffix not in (".yaml", ".bash", ".py"):
+            if not path.is_file() or path.suffix not in (".yaml", ".yml", ".bash", ".py"):
                 continue
             text = path.read_text()
             if path.suffix == ".py":
