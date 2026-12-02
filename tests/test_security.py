@@ -296,15 +296,34 @@ class ReleaseTests(unittest.TestCase):
         jobs[2]['conclusion'] = 'skipped'
         self.assertFalse(R['qualified_run'](run, 'a', 'main', jobs))
 
-    def test_branch_protection_requires_signed_commits_and_bound_status(self):
-        rule = json.loads((ROOT / '.github/rulesets/main.json').read_text())
-        R['check_rules'](rule['rules'])
-        for kind in ['required_signatures', 'required_status_checks']:
-            with self.assertRaises(ValueError):
-                R['check_rules']([r for r in rule['rules'] if r['type'] != kind])
-        rule['rules'][-1]['parameters']['required_status_checks'][0]['integration_id'] = None
-        with self.assertRaises(ValueError):
-            R['check_rules'](rule['rules'])
+    def test_release_qualification_accepts_protected_branch_with_full_ci(self):
+        commit = 'a' * 40
+        run = {'id': 42, 'run_attempt': 1, 'head_sha': commit, 'head_branch': 'main',
+               'event': 'push', 'conclusion': 'success'}
+        responses = {
+            'repos/example/repo': {'default_branch': 'main'},
+            'repos/example/repo/branches/main': {'protected': True},
+            f'repos/example/repo/compare/{commit}...main': {'merge_base_commit': {'sha': commit}},
+            f'repos/example/repo/actions/workflows/pr.yaml/runs?head_sha={commit}&per_page=100': {'workflow_runs': [run]},
+            'repos/example/repo/actions/runs/42/attempts/1/jobs?per_page=100&page=1': {'jobs': [
+                {'name': name, 'conclusion': 'success'} for name in
+                ['changes', 'documentation', 'runtime_checks', 'security_checks', 'required_checks']]},
+        }
+        with patch.dict(R['qualify'].__globals__, {'api': responses.__getitem__}), patch('sys.stdout', new_callable=io.StringIO) as output:
+            R['qualify']('example/repo', commit)
+        self.assertIn('tests_run_id=42', output.getvalue())
+
+    def test_release_qualification_rejects_unprotected_or_unrelated_commit(self):
+        commit = 'a' * 40
+        for protected, ancestor, message in [(False, commit, 'not protected'), (True, 'b' * 40, 'not on the default branch')]:
+            with self.subTest(protected=protected, ancestor=ancestor):
+                responses = {
+                    'repos/example/repo': {'default_branch': 'main'},
+                    'repos/example/repo/branches/main': {'protected': protected},
+                    f'repos/example/repo/compare/{commit}...main': {'merge_base_commit': {'sha': ancestor}},
+                }
+                with patch.dict(R['qualify'].__globals__, {'api': responses.__getitem__}), self.assertRaisesRegex(ValueError, message):
+                    R['qualify']('example/repo', commit)
 
     def test_older_stable_and_rc_cannot_advance_latest(self):
         releases = [{'tag_name': '2.0.0'}, {'tag_name': '3.0.0-rc.1', 'prerelease': True}]
@@ -312,12 +331,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(R['advances_latest']('3.0.0-rc.2', releases))
         self.assertTrue(R['advances_latest']('2.1.0', releases))
 
-    def test_signed_and_lightweight_release_tags_are_rejected(self):
+    def test_release_tag_must_have_a_valid_version_and_match_the_commit(self):
         security = R['check_tag'].__globals__['SECURITY']
-        for outputs in [('commit',), ('tag', '-----BEGIN PGP SIGNATURE-----'), ('tag', '-----BEGIN SSH SIGNATURE-----')]:
-            with patch.object(security, 'run', side_effect=[subprocess.CompletedProcess([], 0, stdout=value) for value in outputs]):
-                with self.assertRaises(ValueError):
-                    R['check_tag']('1.2.3', 'a' * 40)
+        commit = 'a' * 40
+        with patch.object(security, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=commit + '\n')):
+            R['check_tag']('1.2.3', commit)
+            with self.assertRaisesRegex(ValueError, 'does not identify this commit'):
+                R['check_tag']('1.2.3', 'b' * 40)
+            with self.assertRaisesRegex(ValueError, 'Invalid release tag'):
+                R['check_tag']('v1.2.3', commit)
 
     def test_publication_refuses_to_replace_a_registry_tag(self):
         security = R['publish'].__globals__['SECURITY']

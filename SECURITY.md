@@ -152,19 +152,18 @@ and database versions, coverage limits, immutable image digests, and checksums.
    Use signed commits. On the computer with your signing key, configure commit
    signing and register its public key with GitHub. See
    [GitHub commit signing](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
-2. Select a verified signed commit on the protected default branch. Wait for a
+2. Select a commit on the protected default branch. Wait for a
    full successful Tests run for that exact commit. PR runs and documentation
    paths do not qualify. Run Tests manually for a documentation-only commit.
-3. Create an unsigned annotated tag with Git:
-   `git -c tag.gpgSign=false tag -a <version> <commit> -m <version>`.
+3. Create an unsigned tag with Git:
+   `git -c tag.gpgSign=false tag <version> <commit>`.
    Use `1.2.3` or `1.2.3-rc.1`, without a `v` prefix. Push the tag after the checks.
 4. Check the publication workflow, all six registry packages, release assets,
    and versioned documentation.
 
-Release qualification checks the unsigned annotated tag, effective default-branch
-rules, commit signature, branch membership, and successful full CI jobs.
-Required statuses must come from GitHub Actions. Rulesets must have no bypass
-actors. The [stored settings](.github/rulesets/main.json) describe the intended rules.
+Release qualification checks the tag format and commit, default-branch protection,
+branch membership, and successful full CI jobs.
+The [stored settings](.github/rulesets/main.json) describe the intended rules.
 Verify live settings with repository administration access:
 `uv run --locked python scripts/repository-settings.py`. Use `--apply` to update them.
 

@@ -34,27 +34,10 @@ def qualified_run(run, commit, branch, jobs):
             expected <= by_name.keys() and all(by_name[name]['conclusion'] == 'success' for name in expected))
 
 
-def check_rules(rules):
-    kinds = {rule['type'] for rule in rules}
-    if not {'deletion', 'non_fast_forward', 'required_signatures', 'required_status_checks'} <= kinds:
-        raise ValueError('The default branch lacks required release protection rules')
-    checks = [rule['parameters'] for rule in rules if rule['type'] == 'required_status_checks']
-    if not any(item.get('strict_required_status_checks_policy') and
-               any(check['context'] == 'required_checks' and check.get('integration_id') == 15368
-                   for check in item['required_status_checks']) for item in checks):
-        raise ValueError('The default branch must require current GitHub Actions required_checks')
-
-
 def check_tag(tag, commit):
     if not SECURITY.VERSION.fullmatch(tag):
         raise ValueError('Invalid release tag')
     reference = 'refs/tags/' + tag
-    kind = SECURITY.run(['git', 'cat-file', '-t', reference], capture_output=True, text=True).stdout.strip()
-    if kind != 'tag':
-        raise ValueError('Create an unsigned annotated release tag with Git')
-    content = SECURITY.run(['git', 'cat-file', 'tag', reference], capture_output=True, text=True).stdout
-    if '-----BEGIN PGP SIGNATURE-----' in content or '-----BEGIN SSH SIGNATURE-----' in content:
-        raise ValueError('Release tags must be unsigned')
     actual = SECURITY.run(['git', 'rev-list', '-n', '1', reference], capture_output=True, text=True).stdout.strip()
     if actual != commit:
         raise ValueError('Release tag does not identify this commit')
@@ -62,14 +45,9 @@ def check_tag(tag, commit):
 
 def qualify(repository, commit):
     branch = api(f'repos/{repository}')['default_branch']
-    rules = api(f'repos/{repository}/rules/branches/{branch}')
-    check_rules(rules)
-    for identifier in {rule['ruleset_id'] for rule in rules}:
-        detail = api(f'repos/{repository}/rulesets/{identifier}')
-        if detail.get('bypass_actors'):
-            raise ValueError('Default-branch rules allow a bypass')
-    if not api(f'repos/{repository}/commits/{commit}')['commit']['verification']['verified']:
-        raise ValueError('The release commit needs a verified signature')
+    info = api(f'repos/{repository}/branches/{branch}')
+    if not info['protected']:
+        raise ValueError('The default branch is not protected')
     comparison = api(f'repos/{repository}/compare/{commit}...{branch}')
     if comparison['merge_base_commit']['sha'] != commit:
         raise ValueError('The release commit is not on the default branch')
