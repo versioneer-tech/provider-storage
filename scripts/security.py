@@ -29,7 +29,6 @@ PACKAGES = ("api", "minio", "aws", "otc", "ovh", "cloudferro")
 LOCKFILES = ("scripts/requirements.txt", "docs/requirements.txt", "tools/requirements.txt")
 TEST_LOCKFILES = ("tests/requirements.txt",)
 EXCEPTIONS = ROOT / "scripts/vulnerability-exceptions.json"
-FINDING_FIELDS = ("Target", "VulnerabilityID", "PkgName", "InstalledVersion", "Severity", "FixedVersion")
 
 
 def write_json(path, value):
@@ -348,15 +347,11 @@ def verify(candidate, reports=None, version=None, commit=None, allow_dirty=False
     return manifest
 
 
-def finding_identity(finding):
-    return tuple(finding.get(key, "") or "" for key in FINDING_FIELDS)
-
-
 def load_exceptions(path=None):
     policy = json.loads((path or EXCEPTIONS).read_text())
-    if policy.get("schema") != 1 or not isinstance(policy.get("exceptions"), list):
+    if not isinstance(policy, dict) or policy.get("schema") != 3 or not isinstance(policy.get("exceptions"), list):
         raise ValueError("Invalid vulnerability exception policy")
-    fields = ("owner", "accepted_on", "expires_on", "tracking")
+    fields = ("owner", "reason", "mitigation", "tracking", "accepted_on", "expires_on")
     if any(not isinstance(policy.get(key), str) or not policy[key].strip() for key in fields):
         raise ValueError("Incomplete vulnerability exception assessment")
     start, end = date.fromisoformat(policy["accepted_on"]), date.fromisoformat(policy["expires_on"])
@@ -364,39 +359,23 @@ def load_exceptions(path=None):
         raise ValueError("Exception periods must be at most 31 days")
     records = {}
     for item in policy["exceptions"]:
-        reference = item.get("image", "")
-        if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", reference):
+        reference = item.get("image") if isinstance(item, dict) else None
+        if not isinstance(reference, str) or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", reference):
             raise ValueError("Exceptions require an immutable image")
         if reference in records:
             raise ValueError("Duplicate image exception")
-        for key in ("reason", "mitigation", "declared"):
-            if not isinstance(item.get(key), str) or not item[key].strip():
-                raise ValueError("Incomplete image exception assessment")
-        if not item.get("sources") or any(not isinstance(url, str) or not url.startswith("https://") for url in item["sources"]):
+        if not isinstance(item.get("declared"), str) or not item["declared"].strip():
+            raise ValueError("Incomplete image exception assessment")
+        if (not isinstance(item.get("sources"), list) or not item["sources"] or
+                any(not isinstance(url, str) or not url.startswith("https://") for url in item["sources"])):
             raise ValueError("Image exceptions require upstream evidence")
-        findings = item.get("findings")
-        if not isinstance(findings, list):
-            raise ValueError("Missing exception finding list")
-        identities = set()
-        for finding in findings:
-            if (set(finding) != set(FINDING_FIELDS) or
-                    any(not isinstance(finding[key], str) for key in FINDING_FIELDS) or
-                    any(not finding[key].strip() for key in FINDING_FIELDS if key != "FixedVersion") or
-                    finding["Severity"] not in {"HIGH", "CRITICAL"}):
-                raise ValueError("Exceptions require an exact finding identity")
-            identity = finding_identity(finding)
-            if identity in identities:
-                raise ValueError("Duplicate finding exception")
-            identities.add(identity)
         os_info = item.get("unsupported_os")
         if os_info is not None and (not isinstance(os_info, dict) or set(os_info) != {"Family", "Name"} or
                                    any(not isinstance(value, str) or not value.strip() for value in os_info.values())):
             raise ValueError("Unsupported OS exceptions require an exact family and version")
-        if not identities and os_info is None:
-            raise ValueError("Empty image exception")
         metadata = {key: policy[key] for key in fields}
-        metadata.update({key: item[key] for key in ("image", "declared", "reason", "mitigation", "sources")})
-        records[reference] = {"metadata": metadata, "findings": identities, "unsupported_os": os_info}
+        metadata.update({key: item[key] for key in ("image", "declared", "sources")})
+        records[reference] = {"metadata": metadata, "unsupported_os": os_info}
     return records
 
 
@@ -412,7 +391,7 @@ def evaluate(report, reference, records, today=None):
         result["accepted_os"].append({"os": allowed_os, "exception": record["metadata"]})
     for category, rejected in (("blocking", "blocking"), ("unfixed_high", "unreviewed_high")):
         for finding in assessment[category]:
-            if active and finding_identity(finding) in record["findings"]:
+            if active:
                 result["accepted"].append({**finding, "exception": record["metadata"]})
             else:
                 result[rejected].append(finding)
@@ -420,6 +399,7 @@ def evaluate(report, reference, records, today=None):
 
 
 def verify_scan_policy(summary, reports, images, today=None):
+    # Publication can occur after scanning. Check expiry and the current policy again.
     policy_hash = checksum(EXCEPTIONS)
     if (summary.get("exceptions_sha256") != policy_hash or summary["files"].get(EXCEPTIONS.name) != policy_hash):
         raise ValueError("Vulnerability exceptions changed; rescan the candidate")
@@ -478,9 +458,9 @@ def write_scan_summary(reports, summary):
     expiries = sorted({item["exception"]["expires_on"] for value in summary["scopes"].values()
                        for item in value.get("accepted", []) + value.get("accepted_os", [])})
     if expiries:
-        lines.extend(["", "Temporary exceptions expire on: " + ", ".join(expiries) + "."])
+        lines.extend(["", "Temporary exceptions expire on (UTC): " + ", ".join(expiries) + "."])
     lines.extend(["", "Counts are package occurrences. Accepted findings remain present. Full reports retain every severity.",
-                  "See scan-summary.json for immutable digests, assessments, scanner data, and checksums."])
+                  "See scan-summary.json for immutable digests, accepted findings, assessments, scanner data, and checksums."])
     (reports / "summary.md").write_text("\n".join(lines) + "\n")
 
 

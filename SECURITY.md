@@ -72,19 +72,22 @@ Maintainers must assess failed daily scans.
 ### Temporary upstream image exceptions
 
 The [exception policy](scripts/vulnerability-exceptions.json) covers upstream
-image findings with no patched package release. It records exact findings,
-immutable Linux AMD64 image digests, upstream evidence, owner, reason,
-mitigation, and expiry. Current exceptions run from 2026-12-01 until 2026-12-31.
+images with no patched package release. It records one owner, reason,
+mitigation, tracking link, and acceptance period, with exact immutable Linux
+AMD64 image references and upstream evidence. Current exceptions run from
+2026-12-01 until 2026-12-31. Dates use `YYYY-MM-DD`; the start date is included
+and the expiry date is excluded (UTC).
 
-Each vulnerability must match its image, target, ID, package, installed
-version, severity, and fixed-version field. New or changed findings require
-another assessment. The OpenStack and OTC images also have separate exceptions
-for their exact unsupported OS family and version. Those exceptions do not
-remove vulnerability or inventory checks. Source dependency and secret
-findings, scanner errors, and missing inventory cannot use these exceptions.
+Active image exceptions accept all blocking vulnerability findings, including
+new CRITICAL findings, for the listed immutable references until expiry.
+The OpenStack and OTC images retain separate exceptions for their exact
+unsupported OS family and version. Other images and OS versions keep their
+gates. Source dependency and native audit findings, secrets, scanner errors,
+and missing reports, inventories, or SBOMs cannot use these exceptions.
 
-Exceptions can last at most 31 days. Scans retain accepted findings and report
-their expiry. Publication checks the policy checksum and applies the current
+Exceptions can last at most 31 days. Findings stay in full reports; the summary's
+`accepted` list records accepted findings, their assessment, and expiry.
+Publication checks the policy checksum and applies the current
 date and policy again. A policy change requires another scan; expiry blocks
 approval when an exception is still needed. Review upstream releases before
 renewal. Acceptance does not repair vulnerable components or establish that
