@@ -53,13 +53,13 @@ def main():
     sections = re.findall(r'^## (.+)$', readme, re.M)
     require(sections == ['Documentation', 'Development', 'Security', 'License'],
             'README sections must follow the common order.')
-    for link in ['https://versioneer-tech.github.io/provider-storage/',
+    for link in ['https://provider-storage.versioneer.at/',
                  'docs/how-to-guides/installation.md', 'docs/reference-guides/api.md',
                  'SECURITY.md', 'LICENSE']:
         require(f']({link})' in readme, f'README is missing {link}.')
 
     config = yaml.safe_load((ROOT / 'mkdocs.yml').read_text())
-    require(config.get('site_url') == 'https://versioneer-tech.github.io/provider-storage/' and
+    require(config.get('site_url') == 'https://provider-storage.versioneer.at/' and
             config.get('repo_url') == REPOSITORY, 'MkDocs URLs must use the canonical destinations.')
     theme = config.get('theme', {})
     require(theme.get('name') == 'material' and theme.get('language') == 'en' and

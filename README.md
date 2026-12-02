@@ -23,7 +23,7 @@ lists the provider and function versions and the shared runtime settings.
 
 ## Documentation
 
-[Read the documentation online](https://versioneer-tech.github.io/provider-storage/),
+[Read the documentation online](https://provider-storage.versioneer.at/),
 or use the guides in this checkout:
 
 | Task | Guide |
