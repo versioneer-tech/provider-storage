@@ -80,11 +80,18 @@ its exclusion. Review the values before changing that list.
 
 ## Dependency maintenance
 
-[Dependabot](.github/dependabot.yml) checks Actions and Python inputs weekly.
+[Dependabot](.github/dependabot.yml) checks Actions, hooks, and Python inputs monthly.
 Minor/patch updates are grouped by ecosystem; majors stay separate. The
 [daily image report](.github/workflows/image-updates.yaml) checks runtime and
 test tags and digests. The [weekly tool report](.github/workflows/tool-updates.yaml)
 checks tools, Python, charts, and hook revisions. Reports do not apply updates.
+
+Supported Dependabot security updates run when vulnerabilities are reported,
+independent of the monthly schedule. Alerts and automated security fixes must
+be enabled in repository settings. Docker and pre-commit have no
+[security PR coverage](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories);
+image reports and release scans remain required. The daily report covers image
+pins and digest changes that Dependabot cannot update in the component manifest.
 
 Actions and hooks use full SHAs, images use digests, and downloaded tools use
 fixed checksums. Python uses the uv lock and hashed exports. Follow
@@ -140,6 +147,10 @@ Publication is serialized. Documentation follows artifacts. Alpha, beta, and
 RC tags are prereleases; only stable releases advance release and documentation
 aliases. Version comparisons prevent older stable releases from moving them
 backward. There is no registry `latest` tag.
+
+`required_publication` fails unless qualification, the scanned candidate,
+publication, and versioned documentation succeed. It permits skipped full
+Tests only when selection explicitly reuses qualifying CI.
 
 For partial publication, retain the original candidate, report artifact IDs,
 and workflow run. Retry with those inputs. Existing tags and assets must match;

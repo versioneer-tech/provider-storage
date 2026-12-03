@@ -4,18 +4,29 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/setup-uv]
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       actions:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      hooks:
+        applies-to: version-updates
         patterns: ['*']
         update-types: [minor, patch]
   - package-ecosystem: uv
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       python:
+        applies-to: version-updates
         patterns: ['*']
         update-types: [minor, patch]

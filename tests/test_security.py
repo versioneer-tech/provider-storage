@@ -4,6 +4,7 @@
 """Check failure boundaries in artifact policy and release selection."""
 
 from datetime import date
+from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -35,6 +36,62 @@ def exceptions(os_info=None):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_inventory_mismatch_blocks_scan_and_lists_affected_images(self):
+        runtime = 'example.test/runtime:1@sha256:' + 'a' * 64
+        other = 'example.test/other:1@sha256:' + 'b' * 64
+        cases = (([], 'missing: ' + runtime),
+                 ([{'declared': runtime, 'usage': 'runtime'},
+                   {'declared': other, 'usage': 'test'}], 'unexpected: ' + other),
+                 ([{'declared': runtime, 'usage': 'test'}], 'wrong usage: ' + runtime))
+        for images, error in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temporary:
+                candidate = Path(temporary) / 'candidate'
+                candidate.mkdir()
+                (candidate / 'security-manifest.json').write_text('{}')
+                (candidate / 'external-components.json').write_text(json.dumps(images))
+                reports = Path(temporary) / 'reports'
+                manifest = {'scope': 'production', 'version': '1.0.0', 'commit': 'a' * 40, 'packages': {}}
+                scanner = unittest.mock.Mock()
+                with patch.dict(S['scan'].__globals__, {
+                    'verify': lambda *a, **k: manifest,
+                    'unpack_source': lambda *a: None,
+                    'external_images': lambda *a: [runtime],
+                    'scan_command': scanner,
+                }), redirect_stdout(io.StringIO()):
+                    self.assertEqual(S['scan'](candidate, reports), 1)
+                summary = json.loads((reports / 'scan-summary.json').read_text())
+                self.assertFalse(summary['passed'])
+                self.assertEqual(summary['scopes'], {})
+                self.assertIn(error, summary['errors'][0])
+                scanner.assert_not_called()
+
+    def test_scanner_failure_retains_failed_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            candidate = Path(temporary) / 'candidate'
+            candidate.mkdir()
+            (candidate / 'security-manifest.json').write_text('{}')
+            image = {'declared': 'example.test/runtime:1@sha256:' + 'a' * 64,
+                     'immutable': 'example.test/runtime@sha256:' + 'a' * 64, 'usage': 'runtime'}
+            (candidate / 'external-components.json').write_text(json.dumps([image]))
+            reports = Path(temporary) / 'reports'
+            manifest = {'scope': 'production', 'version': '1.0.0', 'commit': 'a' * 40, 'packages': {}}
+            scanner = unittest.mock.Mock(side_effect=subprocess.CalledProcessError(1, 'test-scanner'))
+            with patch.dict(S['scan'].__globals__, {
+                'verify': lambda *a, **k: manifest,
+                'unpack_source': lambda *a: None,
+                'external_images': lambda *a: [image['declared']],
+                'scan_command': scanner,
+                'check_secrets': lambda *a: 0,
+                'LOCKFILES': (),
+                'run': lambda *a, **k: subprocess.CompletedProcess([], 0, '{}'),
+            }), redirect_stdout(io.StringIO()):
+                self.assertEqual(S['scan'](candidate, reports), 1)
+            summary = json.loads((reports / 'scan-summary.json').read_text())
+            self.assertFalse(summary['passed'])
+            self.assertEqual(scanner.call_count, 2)
+            self.assertEqual(len(summary['errors']), 2)
+            self.assertTrue(all('test-scanner' in error for error in summary['errors']))
+
     def test_nested_images_in_both_yaml_suffixes_are_inventoried(self):
         with tempfile.TemporaryDirectory(prefix='test-image-discovery-') as temporary:
             root = Path(temporary)
