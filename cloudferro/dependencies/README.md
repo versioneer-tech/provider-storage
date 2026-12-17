@@ -1,50 +1,23 @@
 # CloudFerro dependencies
 
-These manifests configure the providers used by the `storage-cloudferro`
-Composition.
-
-See [Cloud IAM bootstrap](../../docs/how-to-guides/cloud-iam-bootstrap.md#cloudferro)
-for script installation, controller permissions, and project isolation.
-
 ## IAM bootstrap
 
-CloudFerro projects are billing resources. Create and activate them first in
-the [CREODIAS billing portal](https://creodias.docs.cloudferro.com/en/latest/accountmanagement/Accounts-and-Projects-Management.html),
-and check their wallet and region settings. The bootstrap script does not
-create projects.
-
-Assign separate projects to teams that need isolated bucket access.
+Activate the billing projects and check their wallet and region settings
+before you [prepare CloudFerro access](../../docs/how-to-guides/cloud-iam-bootstrap.md#cloudferro).
+Use separate projects for teams that need isolated bucket access.
 
 Use a project- or domain-scoped `v3token` login. The script derives and
 verifies a domain-scoped token for project discovery, user operations, and
-project role grants. Limit
-`CROSSPLANE_CLOUDFERRO_PROJECT_PATTERN` to the projects that the controller
-must manage. Set the domain, authentication URL, region, controller name, and
-target namespace. Then run:
-
-```bash
-bootstrap-iam.sh cloudferro configure
-bootstrap-iam.sh cloudferro show
-bootstrap-iam.sh cloudferro apply
-bootstrap-iam.sh cloudferro verify
-```
-
-Keep the local controller credential file private and outside Git.
+project role grants. Limit `CROSSPLANE_CLOUDFERRO_PROJECT_PATTERN` to the
+projects the controller needs. With `backend=cloudferro`,
+[configure, apply, and verify](../../docs/how-to-guides/cloud-iam-bootstrap.md#configure-and-apply) the controller.
 
 ## Deployment
 
-Set `CROSSPLANE_CLOUDFERRO_NAMESPACE` to the target namespace and create the
-controller Secrets:
-
-```bash
-set -o pipefail
-bootstrap-iam.sh cloudferro render-secrets |
-  kubectl --context storage-cluster apply --server-side -f -
-```
-
-Replace `storage-cluster` with the deployment context. IAM `apply` prepares
-cloud resources only. Each project Secret uses the name
-`cloudferro-project-<project-id>` and the `config` key.
+Set `CROSSPLANE_CLOUDFERRO_NAMESPACE` to the Storage namespace and
+[deploy the project Secrets](../../docs/how-to-guides/cloud-iam-bootstrap.md#deploy-controller-secrets).
+Each project Secret uses the name `cloudferro-project-<project-id>` and
+the `config` key.
 
 For each project, copy [`03-providerConfigs.yaml`](03-providerConfigs.yaml)
 and [`04-environmentConfigs.yaml`](04-environmentConfigs.yaml). Replace

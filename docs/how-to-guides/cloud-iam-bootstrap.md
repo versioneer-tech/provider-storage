@@ -1,34 +1,32 @@
 # Cloud IAM bootstrap
 
-Use `bootstrap-iam.sh` to prepare the cloud identity that Crossplane uses.
-The script supports AWS, OTC, OVHcloud, and CloudFerro. MinIO uses its own
-[controller setup](https://github.com/versioneer-tech/provider-storage/blob/main/minio/dependencies/README.md).
+Run `bootstrap-iam.sh` on a trusted host to prepare the controller identity
+for [AWS](#aws), [OTC](#otc), [OVHcloud](#ovhcloud), or [CloudFerro](#cloudferro).
+For MinIO, follow the [MinIO controller setup](https://github.com/versioneer-tech/provider-storage/blob/main/minio/dependencies/README.md).
 
-Three identities have different purposes:
+The bootstrap administrator creates the controller and assigns permissions.
+Crossplane uses that controller through a ProviderConfig to manage buckets
+and users. Applications use their own [S3 credentials](usage_concepts.md#credentials).
 
-- The bootstrap administrator creates the controller and assigns permissions.
-- The controller manages buckets and consumer identities through a `ProviderConfig`.
-- Consumers use the credentials that Provider Storage creates for bucket access.
-
-Run bootstrap on a trusted host or CI worker. It needs broad IAM permissions;
-review the script and its embedded policies before `apply`. Protect the
-administrator login and generated credentials. Deploy only the controller
-credential to the cluster. Required permissions are listed by backend below.
+Review the script and the permissions for your backend before you run
+`apply`. Keep the administrator login on the bootstrap host. Deploy only
+the controller credentials to the cluster.
 
 ## Install
 
-Use Bash, `jq`, and GNU utilities, including `stat`, `mktemp`, and `realpath`.
-Cloud operations also need these tools:
+Use Bash, `jq`, `curl`, and GNU utilities including `stat`, `mktemp`,
+`realpath`, and `sha256sum`. You also need `kubectl` where you deploy Secrets.
 
-| Backend | Tools |
+| Backend | Additional tools for cloud operations |
 | --- | --- |
 | AWS | AWS CLI |
-| OTC | OpenStack CLI |
+| OTC | OpenStack CLI and curl 7.87 or later for OBS verification |
 | OVHcloud | Official `ovhcloud` CLI |
-| CloudFerro | OpenStack CLI |
+| CloudFerro | OpenStack CLI, `openssl`, `setsid`, and `timeout` |
 
-Download the script and release checksums into a new temporary directory.
-Replace `<!version!>` with the selected release version:
+These commands download the release script, check its checksum, and install
+it under `~/.local/bin`. In a source preview, set `release` to the tag you
+intend to deploy.
 
 ```bash
 bash -euo pipefail <<'BASH'
@@ -49,36 +47,43 @@ export PATH="$HOME/.local/bin:$PATH"
 bootstrap-iam.sh --help
 ```
 
-Stop if either download or checksum verification fails. Keep the release
-version with the deployment's source records. Checksums identify file content;
-they do not verify its build origin.
+Stop if either download or checksum verification fails. Record the version
+with your deployment. The checksum verifies file content only.
 
 ## Configure and apply
 
-Choose `aws`, `otc`, `ovh`, or `cloudferro` as the backend. For example:
+Read the permissions and account requirements for your backend first. Choose
+`aws`, `otc`, `ovh`, or `cloudferro` and keep the same shell for the steps
+below. The example uses OVHcloud.
 
 ```bash
-bootstrap-iam.sh ovh configure
-bootstrap-iam.sh ovh show
-bootstrap-iam.sh ovh apply
-bootstrap-iam.sh ovh verify
+backend=ovh
+bootstrap-iam.sh "$backend" configure
+bootstrap-iam.sh "$backend" show
 ```
 
-| Command | Login needed | Result |
-| --- | --- | --- |
-| `configure` | None | Prompts for installation settings and saves them locally. |
-| `show` | None | Shows saved settings and identity IDs without secret values. |
-| `apply` | Bootstrap administrator | Creates or updates cloud resources and saves controller credentials; reuses existing credentials. |
-| `verify` | Controller | Runs read-only authentication and backend access checks. |
-| `render-secrets` | None | Prints Secret manifests from the local file; makes no cloud or Kubernetes calls. |
+`configure` prompts for [settings](#settings) and saves them in a
+[local file](#local-files). Neither command needs a cloud login. Check the
+account or project, region, and identity names in the output of `show`.
+Correct any mistakes with `configure` before you create the identity.
 
-`verify` reports the target and each passed check. It covers the operations
-listed for each backend, not every permission used during reconciliation.
-AWS `assume-role` verification needs its external credential source.
+Sign in as the bootstrap administrator for that account. Run each command
+only after the preceding one succeeds.
+
+```bash
+bootstrap-iam.sh "$backend" apply
+bootstrap-iam.sh "$backend" verify
+```
+
+`apply` creates or updates the cloud resources and saves the controller
+credentials locally. It reuses existing credentials. `verify` authenticates
+as the controller and reports the target and each read-only check. AWS
+`assume-role` needs its external credential source. The backend sections
+below list exactly which operations `verify` exercises.
 
 ### Settings
 
-Set these variables before `configure` to supply prompt defaults or overrides:
+You can supply prompt defaults or overrides before `configure` with these variables.
 
 | Backend | Variables |
 | --- | --- |
@@ -87,9 +92,10 @@ Set these variables before `configure` to supply prompt defaults or overrides:
 | OVHcloud | `CROSSPLANE_OVH_PROJECT_ID`, `CROSSPLANE_OVH_API_REGION`, `CROSSPLANE_OVH_STORAGE_REGION` |
 | CloudFerro | `CROSSPLANE_CLOUDFERRO_DOMAIN_ID`, `CROSSPLANE_CLOUDFERRO_AUTH_URL`, `CROSSPLANE_CLOUDFERRO_REGION`, `CROSSPLANE_CLOUDFERRO_ADMIN_CLOUD`, `CROSSPLANE_CLOUDFERRO_PROJECT_PATTERN`, `CROSSPLANE_CLOUDFERRO_PROJECT_ROLE` |
 
-AWS IAM overrides also use the `CROSSPLANE_AWS_` prefix: `ROLE_NAME`,
-`ROLE_PATH`, `POLICY_NAME`, `USER_NAME`, `USER_PATH`, `USER_POLICY_NAME`,
-`MANAGED_USER_PATH`, and `MANAGED_POLICY_PATH`. OTC supports
+To override AWS IAM names and paths, prefix `ROLE_NAME`, `ROLE_PATH`,
+`POLICY_NAME`, `USER_NAME`, `USER_PATH`, `USER_POLICY_NAME`,
+`MANAGED_USER_PATH`, or `MANAGED_POLICY_PATH` with `CROSSPLANE_AWS_`.
+OTC supports
 `CROSSPLANE_OTC_USER_NAME`, `CROSSPLANE_OTC_GROUP_NAME`, and
 `CROSSPLANE_OTC_AUTH_URL`. CloudFerro supports
 `CROSSPLANE_CLOUDFERRO_CONTROLLER_NAME`.
@@ -99,8 +105,8 @@ AWS IAM overrides also use the `CROSSPLANE_AWS_` prefix: `ROLE_NAME`,
 Each backend uses `~/.config/provider-storage/<backend>-creds.json`.
 Set `PROVIDER_STORAGE_CONFIG_DIR` to another absolute directory, or set
 `CROSSPLANE_<BACKEND>_CREDENTIALS_FILE` for one installation. Keep these files
-outside Git repositories. They must be owned by you and have mode `0600`;
-new directories use mode `0700`.
+outside Git repositories. You must own the files and set mode `0600`.
+The script creates directories with mode `0700`.
 
 The JSON has a `config` section for installation settings and an `identity`
 section for controller credentials. CloudFerro also saves a `projects` list.
@@ -113,92 +119,77 @@ the fields used by that provider.
 Run `configure` before the first `apply`. Once an identity exists, use a
 separate file to change its account, project, or region. A CloudFerro pattern
 change clears the saved project selection. Run `apply` to select matching
-projects again. Earlier role grants and deployed Secrets remain; remove them
+projects again. Earlier role grants and deployed Secrets remain. Remove them
 separately when access must be revoked.
-
-AWS `assume-role` mode saves configuration without a static credential.
-Use the external workload identity and `assumeRoleChain` in its ProviderConfig.
-This mode does not need a rendered controller Secret.
 
 ### Deploy controller Secrets
 
-`apply` saves credentials locally. Deploy them separately to the namespace
-in the ProviderConfig's Secret reference:
+Skip this step for AWS `assume-role`. For the other modes, choose the
+namespace in the ProviderConfig's Secret reference. The default is
+`workspace`. Set the variable for your backend each time you deploy.
+
+| Backend | Namespace variable | Controller Secret | Key |
+| --- | --- | --- | --- |
+| AWS `static-user` | `CROSSPLANE_AWS_NAMESPACE` | `aws-provider-creds` | `credentials` |
+| OTC | `CROSSPLANE_OTC_NAMESPACE` | `otc-provider-creds` | `credentials` |
+| OVHcloud | `CROSSPLANE_OVH_NAMESPACE` | `ovh-provider-creds` | `credentials` |
+| CloudFerro | `CROSSPLANE_CLOUDFERRO_NAMESPACE` | `cloudferro-project-<project-id>` per project | `config` |
+
+This example continues with `backend=ovh`. Replace `storage-cluster` with
+your Kubernetes context and use the matching namespace variable from the
+table. Pipe the manifest directly to `kubectl` to keep credentials out of
+terminal output and logs.
 
 ```bash
 set -o pipefail
 export CROSSPLANE_OVH_NAMESPACE=workspace
-bootstrap-iam.sh ovh render-secrets |
+bootstrap-iam.sh "$backend" render-secrets |
   kubectl --context storage-cluster apply --server-side -f -
 ```
 
-Replace `storage-cluster` with your context. The namespace defaults to
-`workspace`; set it explicitly for each deployment. Apply the Secret in every
-namespace that needs it. Keep rendered credentials out of logs.
-`pipefail` also fails the pipeline if rendering fails.
+`render-secrets` reads the local file without contacting the cloud or
+Kubernetes. With `pipefail`, the pipeline fails if either command fails.
+Check that `kubectl` reports the expected Secret names. Repeat for each
+namespace that needs the credentials.
 
-Use the matching backend and `CROSSPLANE_<BACKEND>_NAMESPACE` variable:
-
-| Backend | Controller Secret | Secret key |
-| --- | --- | --- |
-| AWS `static-user` | `aws-provider-creds` | `credentials` |
-| OTC | `otc-provider-creds` | `credentials` |
-| OVHcloud | `ovh-provider-creds` | `credentials` |
-| CloudFerro | `cloudferro-project-<project-id>` for each selected project | `config` |
-
-Set `credentials.secretRef.name`, `namespace`, and `key` in the ProviderConfig
-to these values. For CloudFerro, create the project Secret and OpenStack
-ProviderConfig in each Storage namespace. The project EnvironmentConfig
-selects that ProviderConfig with `storage.providerConfigName` and records
-its project as `storage.projectId`. See the
-[CloudFerro dependency guide](https://github.com/versioneer-tech/provider-storage/blob/main/cloudferro/dependencies/README.md)
-for project setup.
-
-AWS `assume-role` mode uses an external workload identity and role trust
-instead of a static controller Secret. Both AWS modes need the runtime role
-in `assumeRoleChain`. Keep project, region, endpoint, and role settings in the
-dependency manifests consistent with bootstrap. Follow the
-[installation guide](installation.md) for provider deployment.
+Match `spec.credentials.secretRef` in the ProviderConfig to the Secret
+name, namespace, and key. For CloudFerro, create an OpenStack ProviderConfig
+and Secret per project in each Storage namespace. See the
+[project setup](https://github.com/versioneer-tech/provider-storage/blob/main/cloudferro/dependencies/README.md#deployment).
+Return to [installation](installation.md#1-install-backend-dependencies)
+to deploy the providers.
 
 ### Rotate controller credentials
 
-AWS `static-user`, OTC, and CloudFerro support rotation. Prepare the
-replacement and check the verification result before you render or deploy
-Secrets:
+Plan for an interruption. AWS `static-user` and OTC delete the previous
+key after verifying the replacement. CloudFerro invalidates the old password
+as soon as the password changes. The cluster still holds the old credentials
+until you replace the Secrets.
+
+For those three modes, use the same backend and local file as the original
+installation. Check the target before you rotate.
 
 ```bash
-bootstrap-iam.sh otc apply --rotate-credentials
-bootstrap-iam.sh otc verify
+bootstrap-iam.sh "$backend" show
+bootstrap-iam.sh "$backend" apply --rotate-credentials
+bootstrap-iam.sh "$backend" verify
 ```
 
-After verification succeeds, render and apply the Secret in each required
-namespace:
-
-```bash
-set -o pipefail
-export CROSSPLANE_OTC_NAMESPACE=workspace
-bootstrap-iam.sh otc render-secrets |
-  kubectl --context storage-cluster apply --server-side -f -
-```
-
-Rotation saves the replacement locally and verifies cloud access. AWS and
-OTC then delete the previous key. CloudFerro invalidates the old password
-when it changes the password. Existing cluster Secrets still contain the old
-credentials until you replace them. Allow for that interruption, then check
-that providers use the replacement. The IAM script does not check or update
-the cluster.
+After verification succeeds, [deploy the updated Secrets](#deploy-controller-secrets)
+in each required namespace. Check that the providers can reconcile a Storage
+with the replacement credentials.
 
 If rotation fails, keep the local file and rerun `apply` to resume it. The
 temporary `rotation` section supports recovery and blocks configuration
 changes and Secret rendering until rotation succeeds. If Secret publication
-fails, repeat the pipe with the saved credentials.
+fails, repeat the deployment with the saved credentials.
 
 OVHcloud service-account rotation is manual. Rotate
 AWS workload credentials through their external identity system.
 
 ## AWS
 
-Choose a controller authentication mode during `configure`:
+Choose a controller authentication mode during `configure`.
 
 | Mode | Source |
 | --- | --- |
@@ -213,10 +204,11 @@ The embedded runtime policy permits bucket operations under the configured
 prefix and identity operations under the managed IAM paths. It includes
 wider read and list actions needed by the provider and denies changes to
 the controller credential user. Managed users and policies default to
-`/provider-storage/managed/`; the controller user is outside that path.
+`/provider-storage/managed/`. The controller user is outside that path.
 
-Choose the bucket prefix before apply. Its default is `aws-<account-id>`.
-Use the same prefix for Storage resources; IAM enforces it.
+Choose the bucket prefix before `apply`. The default is `aws-<account-id>`.
+IAM permits bucket operations only under that prefix followed by a hyphen,
+for example `aws-123456789012-wonderland`.
 
 `verify` authenticates the credential source, assumes the configured role,
 checks the resulting account and role, and lists S3 buckets. Set that role
@@ -229,7 +221,7 @@ Configure the domain ID, regional project ID, region, and OBS endpoint.
 Use an OpenStack administrator login with `Security Administrator` in the
 target domain. The script verifies domain scope before IAM operations.
 
-Apply creates one programmatic controller user, one group, and a permanent
+`apply` creates one programmatic controller user, one group, and a permanent
 AK/SK. The group receives `Security Administrator` at domain scope and
 `OBS Administrator` for all existing and future projects. The regional
 project ID selects the provider project, not the OBS permission scope.
@@ -251,7 +243,7 @@ reads `otc-provider-creds`. See the
 Install the official CLI and run `ovhcloud login` outside this repository.
 
 The bootstrap login must read the target project, create an OAuth2 service
-account, and create or update its IAM policy. Apply limits that policy to
+account, and create or update its IAM policy. `apply` limits that policy to
 the exact project. It permits the Object Storage users, roles, policies,
 S3 credentials, and regional storage operations used by the Composition.
 
@@ -269,37 +261,29 @@ Assign separate projects to teams that need isolated bucket access.
 
 Configure the domain, Keystone v3 URL, OpenStack region, bootstrap profile,
 and project-name pattern. Use `current` as the profile for an active
-`v3token` login. Patterns must start with `^` and end with `$`; the default
+`v3token` login. Patterns must start with `^` and end with `$`. The default
 is `^.+-[0-9]{4}$`. Limit the pattern to projects the controller must manage.
 
 The bootstrap login must list projects, create a user in the target domain,
 and grant the configured project role. The script verifies domain scope
 before these operations. Re-scoping a token does not add permissions.
 
-Apply creates or reuses one shared controller user. It assigns the project
+`apply` creates or reuses one shared controller user. It assigns the project
 role, `member` by default, in each matching enabled project in the domain.
 The controller needs no user- or role-administration permission. It manages
 containers and its own EC2/S3 credentials within each project.
 
-After another project is active, rerun apply to include it:
-
-```bash
-set -o pipefail
-bootstrap-iam.sh cloudferro apply
-bootstrap-iam.sh cloudferro verify
-export CROSSPLANE_CLOUDFERRO_NAMESPACE=workspace
-bootstrap-iam.sh cloudferro render-secrets |
-  kubectl --context storage-cluster apply --server-side -f -
-```
-
-This reuses the controller and password, adds grants, and saves the selected
-project IDs. Earlier grants remain.
+When another project becomes active, run `bootstrap-iam.sh cloudferro apply`
+and `bootstrap-iam.sh cloudferro verify` again. Then
+[deploy the project Secrets](#deploy-controller-secrets) with
+`backend=cloudferro`. The script reuses the controller and password, adds
+grants, and saves the selected project IDs. Earlier grants remain.
 
 Each `cloudferro-project-<project-id>` Secret contains the controller identity
 with one project scope. Create its OpenStack ProviderConfig and project
 EnvironmentConfig before the Storage. Restrict who can select the environment
 and read its controller Secret. A user with S3 access in a project can access
-its containers; a bucket policy cannot isolate users within that project.
+its containers. A bucket policy cannot isolate users within that project.
 
 `verify` reads each saved project's name, domain, and enabled state with the
 controller login. It rejects a project outside the configured name pattern

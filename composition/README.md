@@ -15,16 +15,9 @@ required resources.
 `kubernetes_object` builds the common provider-kubernetes envelope. Keep the
 native manifest and provider-specific settings in each backend step.
 
-After the [development setup](../README.md#setup), build all deployable
-Compositions from the repository root:
-
-```bash
-uv run --locked python scripts/build-composition.py
-```
-
-The build embeds the steps and their imported helpers in
-`<backend>/composition.yaml`. Include source and generated files in the same change.
-Do not edit generated files. Check them with:
+Follow the [build instructions](../CONTRIBUTING.md#build-and-run) to embed
+the steps and their imported helpers in `<backend>/composition.yaml`.
+Do not edit generated files. Check them with the following command.
 
 ```bash
 uv run --locked python scripts/build-composition.py --check

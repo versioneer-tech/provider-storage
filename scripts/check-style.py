@@ -16,26 +16,30 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/versioneer-tech/provider-storage'
 
 
-def action_pin_errors(root):
+def action_references(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key == 'uses':
+                yield child
+            else:
+                yield from action_references(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from action_references(child)
+
+
+def check_action_pins(root):
     errors = []
-
-    def check(value, path):
-        if isinstance(value, dict):
-            reference = value.get('uses')
-            if reference is not None and not (
-                    isinstance(reference, str) and
-                    (reference.startswith('./') or re.fullmatch(r'[^@]+@[0-9a-f]{40}', reference))):
-                errors.append(f'{path.relative_to(root)}: Action needs a full commit pin.')
-            for child in value.values():
-                check(child, path)
-        elif isinstance(value, list):
-            for child in value:
-                check(child, path)
-
     for path in sorted((root / '.github').rglob('*')):
-        if path.is_file() and path.suffix in {'.yml', '.yaml'}:
-            for document in yaml.safe_load_all(path.read_text()):
-                check(document, path)
+        if not path.is_file() or path.suffix not in {'.yml', '.yaml'}:
+            continue
+        for document in yaml.safe_load_all(path.read_text()):
+            for reference in action_references(document):
+                if not isinstance(reference, str) or not (
+                        reference.startswith('./') or
+                        re.fullmatch(r'[^@\s]+@[0-9a-f]{40}', reference) or
+                        re.fullmatch(r'docker://[^@\s]+@sha256:[0-9a-f]{64}', reference)):
+                    errors.append(f'{path.relative_to(root)}: Action needs an immutable pin.')
     return errors
 
 
@@ -72,7 +76,7 @@ def main():
         for hook in repo['hooks']:
             require(hook.get('language') == 'system' and hook.get('entry', '').startswith('uv run --locked '),
                     'Hooks must use the locked uv project.')
-    errors.extend(action_pin_errors(ROOT))
+    errors.extend(check_action_pins(ROOT))
     security = runpy.run_path(str(ROOT / 'scripts/security.py'))
     for reference in security['external_images'](ROOT):
         require(bool(re.search(r'@sha256:[0-9a-f]{64}$', reference)), f'Image needs a digest: {reference}')

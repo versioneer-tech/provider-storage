@@ -28,7 +28,8 @@ REPOSITORY = "ghcr.io/versioneer-tech/provider-storage"
 PACKAGES = ("api", "minio", "aws", "otc", "ovh", "cloudferro")
 LOCKFILES = ("scripts/requirements.txt", "docs/requirements.txt", "tools/requirements.txt")
 TEST_LOCKFILES = ("tests/requirements.txt",)
-EXCEPTIONS = ROOT / "scripts/vulnerability-exceptions.json"
+VULNERABILITY_EXCEPTIONS = ROOT / "scripts/vulnerability-exceptions.json"
+ADVISORY = re.compile(r"(?:CVE-[0-9]{4}-[0-9]{4,}|GHSA(?:-[a-z0-9]{4}){3})")
 
 
 def write_json(path, value):
@@ -146,8 +147,13 @@ def external_images(source, scope="all"):
                         r"(?:python|nginx|registry|alpine|busybox):[\w.-]+(?:@sha256:[0-9a-f]{64})?", value)):
                     references.add(value)
     for backend in PACKAGES[1:]:
-        for name in ("functions.yaml", "02-providers.yaml"):
-            for document in yaml.safe_load_all((source / backend / "dependencies" / name).read_text()):
+        directory = source / backend / "dependencies"
+        # A missing required manifest must still fail the inventory check.
+        paths = {directory / "functions.yaml", directory / "02-providers.yaml"}
+        paths.update(path for path in directory.rglob("*")
+                     if path.is_file() and path.suffix in {".yml", ".yaml"})
+        for path in sorted(paths):
+            for document in yaml.safe_load_all(path.read_text()):
                 if document and document.get("spec", {}).get("package"):
                     references.add(document["spec"]["package"])
     lock = source / "scripts/components.json"
@@ -325,12 +331,12 @@ def verify(candidate, reports=None, version=None, commit=None, allow_dirty=False
             raise ValueError("Scan evidence does not approve this candidate")
         images = json.loads((candidate / "external-components.json").read_text())
         scopes = {"source", *[name for name, _ in image_scopes(images)]}
-        required = {f"{scope}{suffix}" for scope in scopes for suffix in (".json", ".cdx.json")}
-        required.update({"secrets.json", "secret-assessment.json", EXCEPTIONS.name})
-        required.update(name.replace("/", "-") + ".json" for name in LOCKFILES)
-        if not required <= summary.get("files", {}).keys() or scopes != summary["scopes"].keys():
+        required_reports = {f"{scope}{suffix}" for scope in scopes for suffix in (".json", ".cdx.json")}
+        required_reports.update({"secrets.json", "secret-assessment.json", VULNERABILITY_EXCEPTIONS.name})
+        required_reports.update(name.replace("/", "-") + ".json" for name in LOCKFILES)
+        if not required_reports <= summary.get("files", {}).keys() or scopes != summary["scopes"].keys():
             raise ValueError("Incomplete scan report or SBOM inventory")
-        if summary.get("errors") or any(item["blocking"] or item.get("unreviewed_high") for item in summary["scopes"].values()):
+        if summary.get("errors") or any(item["blocking"] for item in summary["scopes"].values()):
             raise ValueError("Blocking findings remain in scan evidence")
         for name, expected in summary["files"].items():
             if Path(name).name != name or checksum(reports / name) != expected:
@@ -347,79 +353,99 @@ def verify(candidate, reports=None, version=None, commit=None, allow_dirty=False
     return manifest
 
 
-def load_exceptions(path=None):
-    policy = json.loads((path or EXCEPTIONS).read_text())
-    if not isinstance(policy, dict) or policy.get("schema") != 3 or not isinstance(policy.get("exceptions"), list):
-        raise ValueError("Invalid vulnerability exception policy")
-    fields = ("owner", "reason", "mitigation", "tracking", "accepted_on", "expires_on")
-    if any(not isinstance(policy.get(key), str) or not policy[key].strip() for key in fields):
-        raise ValueError("Incomplete vulnerability exception assessment")
-    start, end = date.fromisoformat(policy["accepted_on"]), date.fromisoformat(policy["expires_on"])
-    if not 0 < (end - start).days <= 31:
-        raise ValueError("Exception periods must be at most 31 days")
-    records = {}
-    for item in policy["exceptions"]:
-        reference = item.get("image") if isinstance(item, dict) else None
-        if not isinstance(reference, str) or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", reference):
-            raise ValueError("Exceptions require an immutable image")
-        if reference in records:
-            raise ValueError("Duplicate image exception")
-        if not isinstance(item.get("declared"), str) or not item["declared"].strip():
-            raise ValueError("Incomplete image exception assessment")
-        if (not isinstance(item.get("sources"), list) or not item["sources"] or
-                any(not isinstance(url, str) or not url.startswith("https://") for url in item["sources"])):
-            raise ValueError("Image exceptions require upstream evidence")
-        os_info = item.get("unsupported_os")
-        if os_info is not None and (not isinstance(os_info, dict) or set(os_info) != {"Family", "Name"} or
-                                   any(not isinstance(value, str) or not value.strip() for value in os_info.values())):
-            raise ValueError("Unsupported OS exceptions require an exact family and version")
-        metadata = {key: policy[key] for key in fields}
-        metadata.update({key: item[key] for key in ("image", "declared", "sources")})
-        records[reference] = {"metadata": metadata, "unsupported_os": os_info}
-    return records
+def parse_vulnerability_exceptions(data):
+    policy = json.loads(data)
+    if (not isinstance(policy, dict) or set(policy) != {"schema", "exceptions"} or
+            policy["schema"] != 5 or not isinstance(policy["exceptions"], list)):
+        raise ValueError("Invalid vulnerability acceptance policy")
+    exceptions = {}
+    required = {"type", "scope", "severity", "advisories", "accepted_on", "accepted_by"}
+    dependency_fields = ("dependencies_sha256", "package", "installed_version")
+    for entry in policy["exceptions"]:
+        if not isinstance(entry, dict) or entry.get("type") not in ("image", "dependency"):
+            raise ValueError("Invalid vulnerability exception type")
+        dependency = entry["type"] == "dependency"
+        fields = required | set(dependency_fields) if dependency else required
+        if not fields <= entry.keys() or entry.keys() - fields - {"accepted_reason"}:
+            raise ValueError("Invalid vulnerability exception fields")
+        severity = entry["severity"]
+        if severity not in ("HIGH", "CRITICAL") or dependency and severity != "HIGH":
+            raise ValueError("Invalid vulnerability exception severity")
+        scope = entry["scope"]
+        if (not isinstance(scope, str) or
+                not (dependency and scope == "source" or re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", scope))):
+            raise ValueError("Vulnerability exceptions require an immutable image or source scope")
+        accepted_on, accepted_by = entry["accepted_on"], entry["accepted_by"]
+        if not isinstance(accepted_on, str) or date.fromisoformat(accepted_on).isoformat() != accepted_on:
+            raise ValueError("Vulnerability exceptions need an acceptance date (YYYY-MM-DD)")
+        if not isinstance(accepted_by, str) or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", accepted_by):
+            raise ValueError("Vulnerability exceptions need an accepted_by email address")
+        if "accepted_reason" in entry and (
+                not isinstance(entry["accepted_reason"], str) or not entry["accepted_reason"].strip()):
+            raise ValueError("An optional acceptance reason must be non-empty text")
+
+        identity = ()
+        if dependency:
+            if any(not isinstance(entry[field], str) or not entry[field].strip() for field in dependency_fields):
+                raise ValueError("Incomplete dependency exception")
+            if not re.fullmatch(r"[0-9a-f]{64}", entry["dependencies_sha256"]):
+                raise ValueError("Invalid dependency exception checksum")
+            identity = tuple(entry[field] for field in dependency_fields)
+        advisories = entry["advisories"]
+        if not isinstance(advisories, list) or not advisories:
+            raise ValueError("Vulnerability exceptions need CVE or GHSA advisories")
+        for advisory in advisories:
+            if not isinstance(advisory, str) or not ADVISORY.fullmatch(advisory):
+                raise ValueError("Invalid vulnerability advisory identifier")
+            key = (scope, severity, advisory, *identity)
+            if key in exceptions:
+                raise ValueError(f"Duplicate vulnerability exception: {scope} {severity} {advisory}")
+            exceptions[key] = entry
+    return exceptions
 
 
-def evaluate(report, reference, records, today=None):
-    today = today or datetime.now(UTC).date()
-    record = records.get(reference) if reference is not None else None
-    active = bool(record and date.fromisoformat(record["metadata"]["accepted_on"]) <= today <
-                  date.fromisoformat(record["metadata"]["expires_on"]))
-    allowed_os = record["unsupported_os"] if active else None
-    assessment = assess(report, image=reference is not None, permitted_os=allowed_os)
-    result = {**assessment, "blocking": [], "accepted": [], "unreviewed_high": [], "accepted_os": []}
-    if report.get("Metadata", {}).get("OS", {}).get("EOSL") and reference is not None:
-        result["accepted_os"].append({"os": allowed_os, "exception": record["metadata"]})
-    for category, rejected in (("blocking", "blocking"), ("unfixed_high", "unreviewed_high")):
-        for finding in assessment[category]:
-            if active:
-                result["accepted"].append({**finding, "exception": record["metadata"]})
-            else:
-                result[rejected].append(finding)
-    return result
+def dependency_checksum(scope, report):
+    # Bind reviews to dependencies, not report paths or the future release commit.
+    packages = sorted(json.dumps({
+        "type": result.get("Type"), "class": result.get("Class"),
+        "purl": (package.get("Identifier") or {}).get("PURL"),
+        **{key: package.get(key) for key in ("Name", "Version", "Epoch", "Release", "Arch",
+                                           "SrcName", "SrcVersion", "SrcEpoch", "SrcRelease")},
+    }, sort_keys=True) for result in report.get("Results") or [] for package in result.get("Packages") or [])
+    os_info = report.get("Metadata", {}).get("OS") or {}
+    identity = {"scope": scope, "packages": packages,
+                "os": {key: os_info.get(key) for key in ("Family", "Name")}}
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
 def verify_scan_policy(summary, reports, images, today=None):
-    # Publication can occur after scanning. Check expiry and the current policy again.
-    policy_hash = checksum(EXCEPTIONS)
-    if (summary.get("exceptions_sha256") != policy_hash or summary["files"].get(EXCEPTIONS.name) != policy_hash):
-        raise ValueError("Vulnerability exceptions changed; rescan the candidate")
-    records = load_exceptions()
-    targets = [("source", None)] + [(scope, image["immutable"]) for scope, image in image_scopes(images)]
-    for scope, reference in targets:
-        current = evaluate(json.loads((reports / f"{scope}.json").read_text()), reference, records, today)
-        if current["blocking"] or current["unreviewed_high"]:
-            raise ValueError(f"Blocking findings or expired exceptions: {scope}")
+    policy = VULNERABILITY_EXCEPTIONS.read_bytes()
+    if summary["files"].get(VULNERABILITY_EXCEPTIONS.name) != hashlib.sha256(policy).hexdigest():
+        raise ValueError("Vulnerability exception policy changed; rescan the candidate")
+    exceptions = parse_vulnerability_exceptions(policy)
+    today = today or datetime.now(UTC).date()
+    targets = [("source", "source")] + [(label, image["immutable"]) for label, image in image_scopes(images)]
+    for label, scope in targets:
+        data = json.loads((reports / f"{label}.json").read_text())
+        if assess(data, scope, exceptions, today)["blocking"]:
+            raise ValueError(f"Unaccepted findings remain: {label}")
 
 
-def assess(report, image=False, permitted_os=None):
+class UnsupportedImageOS(ValueError):
+    """Keep package findings visible when the OS itself blocks release."""
+
+    def __init__(self, os_info, assessment):
+        super().__init__(f"Image OS has reached end of support: {os_info['Family']} {os_info['Name']}")
+        self.assessment = assessment
+
+
+def assess(report, scope="source", exceptions=None, today=None):
     results = report.get("Results") or []
     packages = [package for result in results for package in result.get("Packages") or []]
     if not packages:
         raise ValueError("Missing dependency inventory")
-    if image:
-        os_info = report.get("Metadata", {}).get("OS") or {}
-        if os_info.get("EOSL") and {key: os_info.get(key) for key in ("Family", "Name")} != permitted_os:
-            raise ValueError("Image OS has reached end of support")
+    os_info = report.get("Metadata", {}).get("OS") or {}
+    if scope != "source":
         if os_info and (not os_info.get("Family") or not os_info.get("Name") or not any(
                 result.get("Class") == "os-pkgs" and result.get("Packages") for result in results)):
             raise ValueError("Missing image OS package inventory")
@@ -430,37 +456,60 @@ def assess(report, image=False, permitted_os=None):
         # Scratch provider images may contain Go packages without an OS database.
         if not os_info and not any(result.get("Type") == "gobinary" for result in results):
             raise ValueError("Image has neither OS nor Go runtime inventory")
-    vulnerabilities = [{**item, "Target": result.get("Target", "")} for result in results
-                       for item in result.get("Vulnerabilities") or []]
-    blocking = [item for item in vulnerabilities if item["Severity"] == "CRITICAL" or
-                item["Severity"] == "HIGH" and (item.get("FixedVersion") or "").strip()]
-    deferred = [item for item in vulnerabilities if item["Severity"] == "HIGH" and
-                not (item.get("FixedVersion") or "").strip()]
-    return {"packages": len(packages), "blocking": blocking, "unfixed_high": deferred}
+    today = today or datetime.now(UTC).date()
+    exceptions = exceptions or {}
+    digest = dependency_checksum(scope, report)
+    assessment = {"packages": len(packages), "dependencies_sha256": digest,
+                  "blocking": [], "accepted": [], "unfixed_high": []}
+    for result in results:
+        for vulnerability in result.get("Vulnerabilities") or []:
+            severity = vulnerability["Severity"]
+            if severity not in ("HIGH", "CRITICAL"):
+                continue
+            finding = {**vulnerability, "Target": result.get("Target", "")}
+            has_fix = bool((finding.get("FixedVersion") or "").strip())
+            key = (scope, severity, finding["VulnerabilityID"])
+            if severity == "HIGH" and not has_fix:
+                # An unfixed HIGH requires the exact package and dependency inventory.
+                assessment["unfixed_high"].append(finding)
+                key += (digest, finding.get("PkgName"), finding.get("InstalledVersion"))
+            entry = exceptions.get(key)
+            if (entry and date.fromisoformat(entry["accepted_on"]) <= today and
+                    (not has_fix or entry.get("accepted_reason"))):
+                assessment["accepted"].append({**finding, "exception": entry})
+            else:
+                assessment["blocking"].append(finding)
+    if scope != "source" and os_info.get("EOSL"):
+        raise UnsupportedImageOS(os_info, assessment)
+    return assessment
 
 
 def write_scan_summary(reports, summary):
+    scopes = summary["scopes"]
     labels = {f"external-{index:02d}": (item["declared"].split("@")[0], item["usage"])
               for index, item in enumerate(summary.get("external_components", []))}
     labels["source"] = ("Source dependencies", "source")
     advisory = summary.get("scope") == "test"
     result = "PASS" if summary["passed"] else "REVIEW" if advisory and not summary["errors"] else "FAIL"
-    lines = ["# Security scan", "", "Scope: " + summary.get("scope", "production"), "", "Result: **" + result + "**", "",
-             "| Image or source | Use | Blocking | Accepted findings | Unfixed HIGH | Needs assessment | Accepted unsupported OS |",
-             "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
-    for scope, assessment in summary["scopes"].items():
+    column = "Policy findings" if advisory else "Blocking"
+    lines = ["# Security scan", "", "Scope: " + summary.get("scope", "production"), "",
+             "Result: **" + result + "**" + (" (advisory)" if result == "REVIEW" else ""), "",
+             "Counts are package occurrences. The first two counts already include unfixed HIGH findings.", "",
+             f"| Image or source | Use | {column} | Accepted | Unfixed HIGH |", "| --- | --- | ---: | ---: | ---: |"]
+    for scope, assessment in scopes.items():
         label, usage = labels.get(scope, (scope, "unknown"))
-        lines.append(f"| `{label}` | {usage} | {len(assessment['blocking'])} | {len(assessment['accepted'])} | "
-                     f"{len(assessment['unfixed_high'])} | {len(assessment.get('unreviewed_high', []))} | "
-                     f"{len(assessment.get('accepted_os', []))} |")
+        lines.append(f"| `{label}` | {usage} | {len(assessment['blocking'])} | "
+                     f"{len(assessment.get('accepted', []))} | {len(assessment['unfixed_high'])} |")
+    totals = [sum(len(value.get(key, [])) for value in scopes.values())
+              for key in ("blocking", "accepted", "unfixed_high")]
+    lines.append(f"| **Total** | | **{totals[0]}** | **{totals[1]}** | **{totals[2]}** |")
+    if findings := summary.get("test_audit_findings"):
+        lines.extend(["", "## Python audit advisories", "",
+                      *[f"- `{path}` has {count} advisory occurrence(s)."
+                        for path, count in findings.items()]])
     if summary["errors"]:
         lines.extend(["", "## Errors", "", *["- " + error for error in summary["errors"]]])
-    expiries = sorted({item["exception"]["expires_on"] for value in summary["scopes"].values()
-                       for item in value.get("accepted", []) + value.get("accepted_os", [])})
-    if expiries:
-        lines.extend(["", "Temporary exceptions expire on (UTC): " + ", ".join(expiries) + "."])
-    lines.extend(["", "Counts are package occurrences. Accepted findings remain present. Full reports retain every severity.",
-                  "See scan-summary.json for immutable digests, accepted findings, assessments, scanner data, and checksums."])
+    lines.extend(["", "See scan-summary.json and the scope reports for immutable digests, findings, checksums, and acceptance details."])
     (reports / "summary.md").write_text("\n".join(lines) + "\n")
 
 
@@ -469,10 +518,12 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
     summary = {"passed": False, "manifest_sha256": "", "scope": scope,
                "scopes": {}, "errors": [], "scanned_at": datetime.now(UTC).isoformat()}
     try:
-        records = load_exceptions() if scope == "production" else {}
+        exceptions = {}
+        today = datetime.now(UTC).date()
         if scope == "production":
-            shutil.copyfile(EXCEPTIONS, reports / EXCEPTIONS.name)
-            summary["exceptions_sha256"] = checksum(EXCEPTIONS)
+            policy = VULNERABILITY_EXCEPTIONS.read_bytes()
+            (reports / VULNERABILITY_EXCEPTIONS.name).write_bytes(policy)
+            exceptions = parse_vulnerability_exceptions(policy)
         summary["manifest_sha256"] = checksum(candidate / "security-manifest.json")
         manifest = verify(candidate, allow_dirty=allow_dirty)
         if manifest.get("scope") != scope:
@@ -505,10 +556,10 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
             source_args = (["fs", "--skip-dirs", str(source / "tests"),
                             "--skip-files", str(source / "uv.lock"), str(source)] if scope == "production"
                            else ["fs", str(source / "tests")])
-            targets = [("source", source_args, None)] + [
+            targets = [("source", source_args, "source")] + [
                 (label, ["image", "--image-src", "remote", "--platform", "linux/amd64", item["immutable"]], item["immutable"])
                 for label, item in image_scopes(images, scope)]
-            for label, arguments, reference in targets:
+            for label, arguments, finding_scope in targets:
                 try:
                     report = reports / f"{label}.json"
                     print(f"Scanning {label}", flush=True)
@@ -529,7 +580,7 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
                         {"name": "versioneer.at/scan-scope", "value": label},
                     ])
                     write_json(reports / f"{label}.cdx.json", sbom)
-                    assessment = evaluate(data, reference, records)
+                    assessment = assess(data, finding_scope, exceptions, today)
                     if label == "source":
                         for name in locks:
                             suffix = name if scope == "production" else name.removeprefix("tests/")
@@ -537,6 +588,9 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
                                        for item in data.get("Results", [])):
                                 raise ValueError(f"Missing source dependency inventory: {name}")
                     summary["scopes"][label] = assessment
+                except UnsupportedImageOS as error:
+                    summary["scopes"][label] = error.assessment
+                    summary["errors"].append(f"{label} ({finding_scope}): {error}")
                 except (ValueError, OSError, subprocess.CalledProcessError) as error:
                     summary["errors"].append(f"{label}: {error}")
             if scope == "production" and check_secrets(source, reports):
@@ -549,16 +603,18 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
                                         stdout=subprocess.DEVNULL)
                 if result.returncode:
                     audit = json.loads((reports / f"{label}.json").read_text())
-                    has_findings = any(item.get("vulns") for item in audit.get("dependencies", []))
-                    if scope != "test" or result.returncode != 1 or not has_findings:
+                    findings = sum(len(item.get("vulns", [])) for item in audit.get("dependencies", []))
+                    if scope == "test" and result.returncode == 1 and findings:
+                        summary.setdefault("test_audit_findings", {})[name] = findings
+                    else:
                         summary["errors"].append(f"Python audit failed: {name}")
         summary["scanner"] = json.loads(run([tool("trivy"), "--cache-dir", ROOT / "build/trivy-cache", "--version", "--format", "json"],
                                            capture_output=True, text=True).stdout)
         summary["tools"] = {name: spec["version"] for name, spec in
                             json.loads((ROOT / "scripts/tools.json").read_text()).items()}
         summary["pip_audit"] = run([sys.executable, "-m", "pip_audit", "--version"], capture_output=True, text=True).stdout.strip()
-        summary["passed"] = not summary["errors"] and not any(
-            value["blocking"] or value["unreviewed_high"] for value in summary["scopes"].values())
+        summary["passed"] = not summary["errors"] and not summary.get("test_audit_findings") and not any(
+            value["blocking"] for value in summary["scopes"].values())
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         summary["errors"].append(str(error))
     finally:

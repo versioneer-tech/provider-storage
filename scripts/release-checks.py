@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 ALWAYS = {"changes", "documentation", "required_checks"}
-RUNTIME = {"runtime_checks", "security_checks"}
+RUNTIME = {"build_candidate", "runtime_checks", "security_checks"}
 FULL = ALWAYS | RUNTIME
 
 

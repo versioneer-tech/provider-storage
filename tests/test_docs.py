@@ -1,7 +1,7 @@
 # Copyright 2026, EOX (https://eox.at) and Versioneer (https://versioneer.at)
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reject link and Action pin errors that previously passed file checks."""
+"""Check local Markdown links and section anchors."""
 
 from pathlib import Path
 import runpy
@@ -10,11 +10,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = runpy.run_path(str(ROOT / 'scripts/check-docs.py'))
-STYLE = runpy.run_path(str(ROOT / 'scripts/check-style.py'))
 REPOSITORY = 'https://github.com/versioneer-tech/provider-storage'
 
 
-class DocumentationTests(unittest.TestCase):
+class LinkTests(unittest.TestCase):
     def test_own_repository_files_and_anchors_are_checked_locally(self):
         with tempfile.TemporaryDirectory(prefix='test-doc-links-') as temporary:
             root = Path(temporary)
@@ -49,33 +48,6 @@ class DocumentationTests(unittest.TestCase):
                      'https://github.com/other/project/blob/main/missing.md']:
             with self.subTest(link=link):
                 self.assertIsNone(DOCS['local_target'](ROOT, path, link))
-
-
-
-class ActionPinTests(unittest.TestCase):
-    def test_both_yaml_suffixes_and_nested_actions_are_checked(self):
-        with tempfile.TemporaryDirectory(prefix='test-action-pins-') as temporary:
-            root = Path(temporary)
-            paths = ['.github/workflows/nested/test.yml', '.github/workflows/test.yaml',
-                     '.github/actions/nested/check/action.yml', '.github/actions/check/action.yaml']
-            for name in paths:
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('steps:\n  - uses: actions/checkout@v7\n')
-            errors = STYLE['action_pin_errors'](root)
-            self.assertEqual(len(errors), len(paths))
-            for name in paths:
-                self.assertTrue(any(name in error for error in errors))
-
-    def test_local_and_immutable_actions_pass_without_parsing_run_text(self):
-        with tempfile.TemporaryDirectory(prefix='test-action-pins-') as temporary:
-            root = Path(temporary)
-            path = root / '.github/workflows/test.yml'
-            path.parent.mkdir(parents=True)
-            path.write_text('steps:\n  - uses: ./local/action\n'
-                            '  - uses: actions/checkout@' + 'a' * 40 + '\n'
-                            '  - run: |\n      # uses: an/example@tag\n')
-            self.assertEqual(STYLE['action_pin_errors'](root), [])
 
 
 if __name__ == '__main__':

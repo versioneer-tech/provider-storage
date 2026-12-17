@@ -66,7 +66,7 @@ jobs:
 
       - name: Run file and documentation checks
         run: |
-          python3 scripts/install-tools.py actionlint gitleaks crdoc
+          python3 scripts/install-tools.py gitleaks crdoc
           bash tests/checks.bash
 
       - name: Retain file security reports
@@ -78,8 +78,42 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-  runtime_checks:
+  build_candidate:
     needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DOCKER_CONFIG: ${{ github.workspace }}/build/security-registry
+    outputs:
+      candidate_id: ${{ steps.candidate.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up uv project
+        uses: ./.github/actions/setup-uv
+        with:
+          groups: ""
+      - name: Install build tools
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          python3 scripts/install-tools.py crossplane crane
+      - name: Build six-package candidate
+        run: python3 scripts/security.py prepare --version "0.0.0-rc.${GITHUB_RUN_NUMBER}" --commit "$GITHUB_SHA"
+      - name: Save candidate
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/candidate/
+          retention-days: 7
+          if-no-files-found: error
+
+  runtime_checks:
+    needs: [changes, build_candidate]
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -88,8 +122,7 @@ jobs:
     env:
       KUBECONFIG: /tmp/provider-storage-it.kubeconfig
       DOCKER_CONFIG: ${{ github.workspace }}/build/security-registry
-    outputs:
-      candidate_id: ${{ steps.candidate.outputs.artifact-id }}
+      RUN_INTEGRATION: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -98,34 +131,13 @@ jobs:
 
       - name: Set up uv project
         uses: ./.github/actions/setup-uv
-        with:
-          groups: "tools test"
 
-      - name: Install build and test tools
+      - name: Install unit test tools
         run: |
-          python3 scripts/install-tools.py crossplane dyff yq kind kubectl helm crane trivy gitleaks
+          python3 scripts/install-tools.py crossplane dyff yq crane trivy
           echo "$PWD/build/tools" >> "$GITHUB_PATH"
       - name: Run full unit suite
         run: tests/unit.bash
-      - name: Build six-package candidate
-        run: |
-          mkdir -p "$DOCKER_CONFIG"
-          python3 scripts/security.py prepare --version "0.0.0-rc.${GITHUB_RUN_NUMBER}" --commit "$GITHUB_SHA"
-      - name: Create dedicated Kind cluster
-        run: tests/integration/create-cluster.bash
-      - name: Run MinIO integration
-        run: tests/integration/run.bash minio
-      - name: Install saved packages in Kind
-        run: |
-          python3 tests/integration/install-candidate.py --kubeconfig "$KUBECONFIG" --context kind-provider-storage-it
-      - name: Retain tested candidate
-        id: candidate
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/candidate/
-          retention-days: 7
-          if-no-files-found: error
       - name: Retain test dependency reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -135,10 +147,26 @@ jobs:
             build/test-dependencies/
             !build/test-dependencies/**/candidate/**
           retention-days: 90
-          if-no-files-found: error
+          if-no-files-found: warn
+      - name: Retrieve candidate by ID
+        if: env.RUN_INTEGRATION == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build_candidate.outputs.candidate_id }}
+          merge-multiple: true
+          path: build/candidate
+      - name: Run MinIO integration with saved packages
+        if: env.RUN_INTEGRATION == 'true'
+        run: |
+          python3 scripts/install-tools.py kind kubectl helm
+          tests/integration/create-cluster.bash
+          tests/integration/run.bash minio --candidate
+      - name: Report deferred integration checks
+        if: env.RUN_INTEGRATION != 'true'
+        run: echo 'Kind integration checks are deferred for draft pull requests.' >> "$GITHUB_STEP_SUMMARY"
 
   security_checks:
-    needs: [changes, runtime_checks]
+    needs: [changes, build_candidate]
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -158,14 +186,16 @@ jobs:
         run: |
           mkdir -p "$DOCKER_CONFIG"
           python3 scripts/install-tools.py crossplane crane trivy gitleaks
-      - name: Retrieve tested candidate by ID
+      - name: Retrieve candidate by ID
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.runtime_checks.outputs.candidate_id }}
+          artifact-ids: ${{ needs.build_candidate.outputs.candidate_id }}
           merge-multiple: true
           path: build/candidate
       - name: Scan saved candidate
         run: python3 scripts/security.py scan
+      - name: Verify scan evidence
+        run: python3 scripts/security.py verify
       - name: Show scan summary
         if: always()
         run: |
@@ -182,7 +212,7 @@ jobs:
           if-no-files-found: error
 
   required_checks:
-    needs: [changes, documentation, runtime_checks, security_checks]
+    needs: [changes, documentation, build_candidate, runtime_checks, security_checks]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -190,18 +220,20 @@ jobs:
     steps:
       - name: Reject missing or failed checks
         env:
-          CHANGE_RESULT: ${{ needs.changes.result }}
-          DOC_RESULT: ${{ needs.documentation.result }}
-          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
-          RUNTIME_RESULT: ${{ needs.runtime_checks.result }}
-          SECURITY_RESULT: ${{ needs.security_checks.result }}
+          CHECK_RESULTS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-          [[ "$CHANGE_RESULT" == success && "$DOC_RESULT" == success ]]
-          if [[ "$DOCS_ONLY" == true ]]; then
-            [[ "$RUNTIME_RESULT" == skipped && "$SECURITY_RESULT" == skipped ]]
-          elif [[ "$DOCS_ONLY" == false ]]; then
-            [[ "$RUNTIME_RESULT" == success && "$SECURITY_RESULT" == success ]]
-          else
-            exit 1
-          fi
+          python3 - <<'PY'
+          import json
+          import os
+
+          results = json.loads(os.environ["CHECK_RESULTS"])
+          always = {"changes", "documentation"}
+          runtime = {"build_candidate", "runtime_checks", "security_checks"}
+          selection = results.get("changes", {}).get("outputs", {}).get("docs_only")
+          if selection not in ("true", "false") or set(results) != always | runtime:
+              raise SystemExit("Missing or invalid check selection or job set")
+          for name, job in sorted(results.items()):
+              expected = "skipped" if selection == "true" and name in runtime else "success"
+              if job.get("result") != expected:
+                  raise SystemExit(f"{name}: expected {expected}, got {job.get('result', 'missing')}")
+          PY

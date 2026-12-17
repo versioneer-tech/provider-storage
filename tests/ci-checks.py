@@ -17,83 +17,46 @@ CHECKS = runpy.run_path(str(SCRIPT))
 
 class CheckSelectionTests(unittest.TestCase):
     def test_documentation_changes(self):
-        self.assertTrue(
-            CHECKS["documentation_only"](
-                [
-                    "README.md",
-                    "docs/index.md",
-                    "mkdocs.yml",
-                    "docs/imgs/logo.png",
-                    "docs/imgs/favicon.ico",
-                ]
-            )
-        )
+        self.assertTrue(CHECKS["documentation_only"]([
+            "README.md", "docs/index.md", "mkdocs.yml", "docs/imgs/logo.png", "docs/imgs/favicon.ico",
+        ]))
 
     def test_runtime_and_unknown_paths_require_full_checks(self):
         for path in [
-            "aws/composition.yaml",
-            "xrd.yaml",
-            "composition/settings.yaml",
-            "scripts/ci-checks.py",
-            "tests/ci-checks.py",
-            ".github/workflows/pr.yaml",
-            "unknown.txt",
-            "docs/requirements.txt",
-            "docs/requirements.in",
-            "docs/check.py",
-            "docs/run.sh",
-            "docs/fixtures/input.yaml",
-            "docs/fixtures/input.png",
-            "docs/unknown.png",
-            "docs/package.json",
-            "docs/uv.lock",
-            "docs/unknown.txt",
-            "pyproject.toml",
-            "uv.lock",
+            "aws/composition.yaml", "xrd.yaml", "scripts/ci-checks.py", ".github/workflows/pr.yaml",
+            "pyproject.toml", "uv.lock", "unknown.txt", "docs/requirements.txt", "docs/check.py",
+            "docs/fixtures/input.yaml", "docs/unknown.png", "docs/imgs/script.sh",
         ]:
             with self.subTest(path=path):
                 self.assertFalse(CHECKS["documentation_only"](["README.md", path]))
 
-    def test_move_from_runtime_to_docs_requires_full_checks(self):
-        def git(*arguments):
-            if arguments[0] == "rev-parse":
-                return b"1234\n"
-            if arguments[0] == "diff":
-                self.assertIn("--no-renames", arguments)
-                return b"scripts/check.py\0docs/check.md\0"
-            return b""
-
-        with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
-            self.assertFalse(CHECKS["select_checks"]("main"))
-
-    def test_untracked_code_requires_full_checks(self):
-        def git(*arguments):
-            if arguments[0] == "rev-parse":
-                return b"1234\n"
-            return b"README.md\0" if arguments[0] == "diff" else b"scripts/new.py\0"
-
-        with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
-            self.assertFalse(CHECKS["select_checks"]("HEAD"))
-
-    def test_unstaged_reversal_cannot_hide_staged_runtime_changes(self):
+    def test_local_runtime_changes_override_documentation_edits(self):
         with tempfile.TemporaryDirectory(prefix="test-check-selection-") as temporary:
             subprocess.run(["git", "clone", "--quiet", "--shared", str(SCRIPT.parents[1]), temporary],
                            check=True, capture_output=True)
             root = Path(temporary)
+
+            def selected():
+                return subprocess.run([sys.executable, str(SCRIPT), "--base", "HEAD"], cwd=root,
+                                      check=True, capture_output=True, text=True).stdout.strip()
+
+            (root / "README.md").write_text("# Test documentation\n")
+            self.assertEqual(selected(), "docs_only=true")
+            new_file = root / "scripts/new.py"
+            new_file.touch()
+            self.assertEqual(selected(), "docs_only=false", "untracked code")
+            new_file.unlink()
+
             runtime = root / "xrd.yaml"
             original = runtime.read_bytes()
             runtime.write_bytes(original + b"\n# Test runtime change.\n")
             subprocess.run(["git", "add", "xrd.yaml"], cwd=root, check=True)
             runtime.write_bytes(original)
-            with (root / "README.md").open("a") as stream:
-                stream.write("\nTest documentation change.\n")
+            self.assertEqual(selected(), "docs_only=false", "unstaged reversal of a staged edit")
 
-            def git(*arguments):
-                return subprocess.run(["git", *arguments], cwd=root, check=True,
-                                      capture_output=True).stdout
-
-            with patch.dict(CHECKS["select_checks"].__globals__, {"git": git}):
-                self.assertFalse(CHECKS["select_checks"]("HEAD"))
+            subprocess.run(["git", "add", "xrd.yaml"], cwd=root, check=True)
+            subprocess.run(["git", "mv", "xrd.yaml", "moved.md"], cwd=root, check=True)
+            self.assertEqual(selected(), "docs_only=false", "runtime file renamed to Markdown")
 
     def test_explicit_head_ignores_local_changes(self):
         def git(*arguments):

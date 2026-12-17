@@ -13,14 +13,19 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+LOCK = json.loads((ROOT / "scripts/components.json").read_text())
 
 
-def load():
-    return json.loads((ROOT / 'scripts/components.json').read_text())
+def image_pin(repository):
+    matches = {value for value in LOCK["images"].values()
+               if value.split("@")[0].rsplit(":", 1)[0] == repository}
+    if len(matches) != 1:
+        raise ValueError(f"One image pin is required for {repository}")
+    return matches.pop()
 
 
 def artifact(name):
-    entry = load()['artifacts'][name]
+    entry = LOCK["artifacts"][name]
     if Path(entry['filename']).name != entry['filename'] or not re.fullmatch(r'[0-9a-f]{64}', entry['sha256']):
         raise ValueError('Invalid platform artifact identity')
     cache = ROOT / 'build/components'
@@ -39,21 +44,13 @@ def artifact(name):
     return path
 
 
-def image(repository):
-    matches = {value for value in load()['images'].values()
-               if value.split('@')[0].rsplit(':', 1)[0] == repository}
-    if len(matches) != 1:
-        raise ValueError(f'One image pin is required for {repository}')
-    return matches.pop()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = parser.add_mutually_exclusive_group(required=True)
     options.add_argument('--artifact')
     options.add_argument('--image')
     args = parser.parse_args()
-    print(artifact(args.artifact) if args.artifact else image(args.image))
+    print(artifact(args.artifact) if args.artifact else image_pin(args.image))
 
 
 if __name__ == '__main__':

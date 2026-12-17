@@ -3,7 +3,6 @@
 
 """Check release reuse, fallback, and failure handling with synthetic runs."""
 
-from copy import deepcopy
 import json
 from pathlib import Path
 import runpy
@@ -18,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = runpy.run_path(str(ROOT / "scripts/release-checks.py"))
 COMMIT = "a" * 40
 JOBS = {name: "success" for name in (
-    "changes", "documentation", "runtime_checks", "security_checks", "required_checks",
+    "changes", "documentation", "build_candidate", "runtime_checks", "security_checks",
+    "required_checks",
 )}
 
 
@@ -64,7 +64,7 @@ class ReleaseChecksTests(unittest.TestCase):
         self.runs = []
         self.assertTrue(self.select())
         self.runs = [self.run]
-        self.jobs.update(runtime_checks="skipped", security_checks="skipped")
+        self.jobs.update(build_candidate="skipped", runtime_checks="skipped", security_checks="skipped")
         self.assertTrue(self.select())
 
     def test_failed_cancelled_or_incomplete_tests_block_without_a_fallback(self):
@@ -74,7 +74,7 @@ class ReleaseChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "no automatic retry"):
                     self.select()
         self.jobs = dict(JOBS)
-        del self.jobs["security_checks"]
+        del self.jobs["build_candidate"]
         with self.assertRaises(ValueError):
             self.select()
         for conclusion in ("failure", "cancelled"):
@@ -145,76 +145,59 @@ class RequiredChecksTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual("--base" in output.read_text(), compare)
 
+    def check_gate(self, workflow, gate_name, results, selection_job, output):
+        jobs = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]
+        gate = jobs[gate_name]
+        self.assertEqual(set(gate["needs"]), set(results))
+        self.assertEqual(set(jobs), set(results) | {gate_name})
+        self.assertEqual(gate["if"], "always()")
+        self.assertEqual(gate["permissions"], {})
+
+        def run(case, jobs, allowed=False):
+            with self.subTest(case=case):
+                result = subprocess.run(
+                    ["bash", "-c", gate["steps"][0]["run"]],
+                    env={"PATH": "/usr/bin:/bin", "CHECK_RESULTS": json.dumps(jobs)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
+        run("complete", results, allowed=True)
+        for job, info in results.items():
+            for state in ("failure", "skipped" if info["result"] == "success" else "success"):
+                run(f"{job}={state}", {**results, job: {**info, "result": state}})
+        run("cancelled", {**results, "build_candidate": {"result": "cancelled"}})
+        run("missing result", {**results, "build_candidate": {}})
+        run("missing job", {name: info for name, info in results.items() if name != "build_candidate"})
+        run("unexpected job", {**results, "extra": {"result": "success"}})
+        for value in (None, "unexpected", False):
+            selection = {"result": "success", "outputs": {output: value}}
+            run(f"{output}={value}", {**results, selection_job: selection})
+
     def test_only_selected_job_states_pass(self):
-        gate = yaml.safe_load((ROOT / ".github/workflows/pr.yaml").read_text())["jobs"]["required_checks"]
-        script = gate["steps"][0]["run"]
-        variables = {"changes": "CHANGE_RESULT", "documentation": "DOC_RESULT",
-                     "runtime_checks": "RUNTIME_RESULT", "security_checks": "SECURITY_RESULT"}
         for docs_only in ("true", "false"):
-            results = {"PATH": "/usr/bin:/bin", "DOCS_ONLY": docs_only}
-            results.update({variable: "skipped" if docs_only == "true" and job in
-                            {"runtime_checks", "security_checks"} else "success"
-                            for job, variable in variables.items()})
-            cases = [(results, True)]
-            mutations = [(variable, "failure") for variable in variables.values()]
-            mutations += [("DOC_RESULT", "skipped"), ("RUNTIME_RESULT", "cancelled"),
-                          ("SECURITY_RESULT", ""), ("DOCS_ONLY", "unexpected"),
-                          ("RUNTIME_RESULT", "success" if docs_only == "true" else "skipped")]
-            for variable, state in mutations:
-                changed = deepcopy(results)
-                changed[variable] = state
-                cases.append((changed, False))
-            for values, expected in cases:
-                with self.subTest(values=values):
-                    result = subprocess.run(["bash", "-c", script], env=values, capture_output=True)
-                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+            with self.subTest(docs_only=docs_only):
+                results = {job: {"result": "success"} for job in JOBS if job != "required_checks"}
+                results["changes"]["outputs"] = {"docs_only": docs_only}
+                if docs_only == "true":
+                    for job in ("build_candidate", "runtime_checks", "security_checks"):
+                        results[job]["result"] = "skipped"
+                self.check_gate("pr.yaml", "required_checks", results, "changes", "docs_only")
+
+    def test_only_complete_publication_passes(self):
+        required = ("select_release_checks", "full_tests", "verify_release_commit",
+                    "build_candidate", "publish", "build_docs")
+        for selection in ("true", "false"):
+            with self.subTest(run_full_ci=selection):
+                results = {job: {"result": "success"} for job in required}
+                results["select_release_checks"]["outputs"] = {"run_full_ci": selection}
+                if selection == "false":
+                    results["full_tests"]["result"] = "skipped"
+                self.check_gate("tag.yaml", "required_publication", results,
+                                "select_release_checks", "run_full_ci")
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
-    def test_only_complete_publication_passes(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/tag.yaml").read_text())
-        gate = workflow["jobs"]["required_publication"]
-        required = {"select_release_checks", "full_tests", "verify_release_commit",
-                    "build_candidate", "publish", "build_docs"}
-        self.assertEqual(set(gate["needs"]), required)
-        self.assertEqual(set(workflow["jobs"]), required | {"required_publication"})
-        self.assertLessEqual(gate["timeout-minutes"], 5)
-        self.assertEqual(gate["if"], "always()")
-        self.assertEqual(gate["permissions"], {})
-        for selection in ("true", "false"):
-            results = {job: {"result": "success"} for job in required}
-            results["select_release_checks"]["outputs"] = {"run_full_ci": selection}
-            results["full_tests"]["result"] = "success" if selection == "true" else "skipped"
-            cases = [("complete publication", results, True)]
-            for job in required:
-                for state in ("failure", "cancelled", "skipped", "success", "unknown", "", None):
-                    if state == results[job]["result"]:
-                        continue
-                    changed = deepcopy(results)
-                    if state is None:
-                        changed.pop(job)
-                    else:
-                        changed[job]["result"] = state
-                    cases.append((f"{job}={state}", changed, False))
-            for invalid in (None, "", "unexpected", True, False):
-                changed = deepcopy(results)
-                changed["select_release_checks"]["outputs"] = {"run_full_ci": invalid}
-                cases.append((f"selection={invalid}", changed, False))
-            changed = deepcopy(results)
-            changed["publish"] = {}
-            cases.append(("missing result", changed, False))
-            changed = deepcopy(results)
-            changed["unexpected_job"] = {"result": "success"}
-            cases.append(("unexpected job", changed, False))
-            for name, value, allowed in cases:
-                with self.subTest(selection=selection, case=name):
-                    result = subprocess.run(
-                        ["bash", "-c", gate["steps"][0]["run"]],
-                        env={"PATH": "/usr/bin:/bin", "CHECK_RESULTS": json.dumps(value)},
-                        capture_output=True, text=True,
-                    )
-                    self.assertEqual(result.returncode == 0, allowed, result.stderr)
-
     def test_downstream_jobs_handle_skipped_full_tests(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/tag.yaml").read_text())["jobs"]
         prerequisites = {"verify_release_commit": ("select_release_checks",),

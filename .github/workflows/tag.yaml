@@ -96,9 +96,7 @@ jobs:
       - name: Test saved packages with the Kind consumer
         run: |
           tests/integration/create-cluster.bash
-          tests/integration/deploy-providers.bash minio
-          python3 tests/integration/install-candidate.py --kubeconfig "$KUBECONFIG" --context kind-provider-storage-it
-          tests/integration/run.bash minio
+          tests/integration/run.bash minio --candidate
       - name: Save checked package and source inputs
         id: candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -197,10 +195,14 @@ jobs:
       - name: Generate API docs
         run: python3 scripts/build-api-docs.py
 
-      - name: Replace Crossplane Configuration version with tag
+      - name: Set documentation version and source links
         run: |
           TAG="${GITHUB_REF_NAME##*/}"
-          find docs -type f -name "*.md" -exec sed -i "s/<!version!>/${TAG}/g" {} +
+          find docs -type f -name "*.md" -exec sed -i \
+            -e "s/<!version!>/${TAG}/g" \
+            -e "s|https://github.com/versioneer-tech/provider-storage/blob/main/|https://github.com/versioneer-tech/provider-storage/blob/${TAG}/|g" \
+            -e "s|https://github.com/versioneer-tech/provider-storage/tree/main/|https://github.com/versioneer-tech/provider-storage/tree/${TAG}/|g" \
+            -e "s|https://raw.githubusercontent.com/versioneer-tech/provider-storage/main/|https://raw.githubusercontent.com/versioneer-tech/provider-storage/${TAG}/|g" {} +
 
       - name: Set up Git identity
         run: |

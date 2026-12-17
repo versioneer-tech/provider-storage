@@ -3,39 +3,53 @@
 
 """Check failure boundaries in artifact policy and release selection."""
 
-from datetime import date
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
 import runpy
+import subprocess
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from datetime import date
+from pathlib import Path
 from unittest.mock import patch
-import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-S = runpy.run_path(str(ROOT / 'scripts/security.py'))
-R = runpy.run_path(str(ROOT / 'scripts/release.py'))
-PACKAGES = runpy.run_path(str(ROOT / 'tests/integration/packages.py'))
+SECURITY = runpy.run_path(str(ROOT / "scripts/security.py"))
+RELEASE = runpy.run_path(str(ROOT / "scripts/release.py"))
+PACKAGES = runpy.run_path(str(ROOT / "tests/integration/packages.py"))
+DIGEST = "sha256:" + "a" * 64
+TEST_IMAGE = "example.com/test/image@" + DIGEST
 
 
-def report(severity='HIGH', fixed=''):
-    return {'Results': [{'Target': '/provider', 'Type': 'gobinary', 'Packages': [{'Name': 'stdlib', 'Version': 'v1.27.4'}],
-        'Vulnerabilities': [{'VulnerabilityID': 'CVE-TEST', 'PkgName': 'stdlib', 'InstalledVersion': 'v1.27.4',
-                             'Severity': severity, 'FixedVersion': fixed}]}]}
+def report(*findings, os_info=None):
+    return {"Metadata": {"OS": os_info} if os_info is not None else {},
+            "Results": [{"Type": "gobinary", "Packages": [{"Name": "stdlib", "Version": "v1.27.1"}],
+                         "Vulnerabilities": list(findings)}]}
 
 
-def exceptions(os_info=None):
-    image = 'example.test/image@sha256:' + 'a' * 64
-    return {image: {'metadata': {'image': image, 'owner': 'test-owner', 'reason': 'No patched upstream image',
-        'mitigation': 'Restrict controller access', 'tracking': 'SECURITY.md#temporary-upstream-image-exceptions',
-        'accepted_on': '2026-12-01', 'expires_on': '2026-12-31'},
-        'unsupported_os': os_info}}
+class ScanPolicyTests(unittest.TestCase):
+    def test_critical_and_high_block(self):
+        findings = [{"VulnerabilityID": "test-critical", "Severity": "CRITICAL"},
+                    {"VulnerabilityID": "test-high", "Severity": "HIGH", "FixedVersion": "2.0"},
+                    {"VulnerabilityID": "test-unfixed", "Severity": "HIGH"},
+                    {"VulnerabilityID": "test-medium", "Severity": "MEDIUM"}]
+        result = SECURITY["assess"](report(*findings))
+        self.assertEqual([item["VulnerabilityID"] for item in result["blocking"]], ["test-critical", "test-high", "test-unfixed"])
+        self.assertEqual([item["VulnerabilityID"] for item in result["unfixed_high"]], ["test-unfixed"])
 
+    def test_scratch_go_images_have_no_os_inventory(self):
+        self.assertEqual(SECURITY["assess"](report(), scope=TEST_IMAGE)["packages"], 1)
 
-class PolicyTests(unittest.TestCase):
+    def test_image_inventory_requires_os_packages_and_go_standard_library(self):
+        with self.assertRaises(ValueError):
+            SECURITY["assess"](report(os_info={"Family": "debian", "Name": "13"}), scope=TEST_IMAGE)
+        data = report()
+        data["Results"][0]["Packages"] = [{"Name": "example.com/module", "Version": "v1.0.0"}]
+        with self.assertRaises(ValueError):
+            SECURITY["assess"](data, scope=TEST_IMAGE)
+
     def test_inventory_mismatch_blocks_scan_and_lists_affected_images(self):
         runtime = 'example.test/runtime:1@sha256:' + 'a' * 64
         other = 'example.test/other:1@sha256:' + 'b' * 64
@@ -52,13 +66,13 @@ class PolicyTests(unittest.TestCase):
                 reports = Path(temporary) / 'reports'
                 manifest = {'scope': 'production', 'version': '1.0.0', 'commit': 'a' * 40, 'packages': {}}
                 scanner = unittest.mock.Mock()
-                with patch.dict(S['scan'].__globals__, {
+                with patch.dict(SECURITY['scan'].__globals__, {
                     'verify': lambda *a, **k: manifest,
                     'unpack_source': lambda *a: None,
                     'external_images': lambda *a: [runtime],
                     'scan_command': scanner,
                 }), redirect_stdout(io.StringIO()):
-                    self.assertEqual(S['scan'](candidate, reports), 1)
+                    self.assertEqual(SECURITY['scan'](candidate, reports), 1)
                 summary = json.loads((reports / 'scan-summary.json').read_text())
                 self.assertFalse(summary['passed'])
                 self.assertEqual(summary['scopes'], {})
@@ -76,7 +90,7 @@ class PolicyTests(unittest.TestCase):
             reports = Path(temporary) / 'reports'
             manifest = {'scope': 'production', 'version': '1.0.0', 'commit': 'a' * 40, 'packages': {}}
             scanner = unittest.mock.Mock(side_effect=subprocess.CalledProcessError(1, 'test-scanner'))
-            with patch.dict(S['scan'].__globals__, {
+            with patch.dict(SECURITY['scan'].__globals__, {
                 'verify': lambda *a, **k: manifest,
                 'unpack_source': lambda *a: None,
                 'external_images': lambda *a: [image['declared']],
@@ -85,33 +99,79 @@ class PolicyTests(unittest.TestCase):
                 'LOCKFILES': (),
                 'run': lambda *a, **k: subprocess.CompletedProcess([], 0, '{}'),
             }), redirect_stdout(io.StringIO()):
-                self.assertEqual(S['scan'](candidate, reports), 1)
+                self.assertEqual(SECURITY['scan'](candidate, reports), 1)
             summary = json.loads((reports / 'scan-summary.json').read_text())
             self.assertFalse(summary['passed'])
             self.assertEqual(scanner.call_count, 2)
             self.assertEqual(len(summary['errors']), 2)
             self.assertTrue(all('test-scanner' in error for error in summary['errors']))
 
-    def test_nested_images_in_both_yaml_suffixes_are_inventoried(self):
-        with tempfile.TemporaryDirectory(prefix='test-image-discovery-') as temporary:
-            root = Path(temporary)
-            for backend in S['PACKAGES'][1:]:
-                directory = root / backend / 'dependencies'
-                directory.mkdir(parents=True)
-                for name in ('functions.yaml', '02-providers.yaml'):
-                    (directory / name).write_text('')
-            kind = root / 'tests/integration/manifests/kind.yaml'
-            kind.parent.mkdir(parents=True)
-            kind.write_text('nodes: []\n')
-            directory = root / 'examples/nested'
-            directory.mkdir(parents=True)
-            expected = []
-            for suffix in ('yaml', 'yml'):
-                reference = f'example.test/image-{suffix}:1'
-                expected.append(reference)
-                (directory / f'pod.{suffix}').write_text(f'image: {reference}\n')
-            self.assertEqual(S['external_images'](root), sorted(expected))
+    def test_native_test_audit_findings_are_advisory_when_trivy_is_clean(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            candidate = Path(temporary) / 'candidate'
+            candidate.mkdir()
+            (candidate / 'security-manifest.json').write_text('{}')
+            (candidate / 'external-components.json').write_text('[]')
+            reports = Path(temporary) / 'reports'
+            manifest = {'scope': 'test', 'version': '1.0.0', 'commit': 'a' * 40, 'packages': {}}
 
+            def trivy_scan(arguments, _log):
+                result = report()
+                result['Results'][0]['Target'] = 'requirements.txt'
+                arguments[arguments.index('--output') + 1].write_text(json.dumps(result))
+
+            def trivy_run(arguments, **_kwargs):
+                if 'convert' in arguments:
+                    destination = arguments[arguments.index('--output') + 1]
+                    destination.write_text(json.dumps({'bomFormat': 'CycloneDX', 'components': [{}]}))
+                return subprocess.CompletedProcess(arguments, 0, '{}')
+
+            def python_audit(arguments, **_kwargs):
+                destination = Path(arguments[arguments.index('--output') + 1])
+                destination.write_text(json.dumps({'dependencies': [{'vulns': [{'id': 'test-advisory'}]}]}))
+                return subprocess.CompletedProcess(arguments, 1)
+
+            with patch.dict(SECURITY['scan'].__globals__, {
+                'verify': lambda *a, **k: manifest,
+                'unpack_source': lambda *a: None,
+                'external_images': lambda *a: [],
+                'scan_command': trivy_scan,
+                'run': trivy_run,
+            }), patch('subprocess.run', side_effect=python_audit), redirect_stdout(io.StringIO()):
+                self.assertEqual(SECURITY['scan'](candidate, reports, scope='test'), 1)
+            summary = json.loads((reports / 'scan-summary.json').read_text())
+            self.assertFalse(summary['passed'])
+            self.assertEqual(summary['errors'], [])
+            self.assertEqual(summary['test_audit_findings'], {'tests/requirements.txt': 1})
+            self.assertIn('**REVIEW**', (reports / 'summary.md').read_text())
+
+    def test_image_inventory_discovers_nested_yaml_suffixes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for backend in SECURITY["PACKAGES"][1:]:
+                directory = root / backend / "dependencies"
+                directory.mkdir(parents=True)
+                for name in ("functions.yaml", "02-providers.yaml"):
+                    (directory / name).touch()
+            for directory in ("minio/dependencies/nested", "examples/nested", "tests/integration/manifests"):
+                (root / directory).mkdir(parents=True)
+            (root / "tests/integration/manifests/kind.yaml").write_text("nodes: []\n")
+            runtime, fixtures = set(), set()
+            for suffix in ("yml", "yaml"):
+                package = f"xpkg.crossplane.io/test/function-{suffix}:v1.0.0"
+                fixture = f"example.com/test/fixture-{suffix}:1.0"
+                (root / f"minio/dependencies/nested/function.{suffix}").write_text(f"spec:\n  package: {package}\n")
+                (root / f"examples/nested/pod.{suffix}").write_text(f"image: {fixture}\n")
+                runtime.add(package)
+                fixtures.add(fixture)
+            self.assertEqual(set(SECURITY["external_images"](root, "production")), runtime)
+            self.assertEqual(set(SECURITY["external_images"](root, "test")), fixtures)
+            (root / "minio/dependencies/functions.yaml").unlink()
+            with self.assertRaises(FileNotFoundError):
+                SECURITY["external_images"](root, "production")
+
+
+class PackageTests(unittest.TestCase):
     def test_old_ready_pod_does_not_complete_a_runtime_rollout(self):
         deployment = {'metadata': {'generation': 2}, 'spec': {'replicas': 1}, 'status': {
             'observedGeneration': 2, 'replicas': 2, 'updatedReplicas': 1,
@@ -143,157 +203,135 @@ class PolicyTests(unittest.TestCase):
         revision['status']['conditions'][1]['status'] = 'False'
         self.assertFalse(PACKAGES['ready'](package, revision, reference))
 
-    def test_critical_and_fixable_high_always_block(self):
-        for severity, fixed in [('CRITICAL', ''), ('CRITICAL', '1'), ('HIGH', '1')]:
-            self.assertEqual(len(S['assess'](report(severity, fixed), image=True)['blocking']), 1)
 
-    def test_image_findings_require_an_exact_active_image_exception(self):
-        reference = 'example.test/image@sha256:' + 'a' * 64
-        records = exceptions()
-        for severity, fixed in [('HIGH', ''), ('HIGH', '1'), ('CRITICAL', ''), ('CRITICAL', '1')]:
-            value = report(severity, fixed)
-            for today in (date(2026, 12, 1), date(2026, 12, 30)):
-                accepted = S['evaluate'](value, reference, records, today)
-                self.assertEqual(len(accepted['accepted']), 1)
-                self.assertFalse(accepted['blocking'] or accepted['unreviewed_high'])
-                self.assertEqual(accepted['accepted'][0]['exception']['expires_on'], '2026-12-31')
-            for image, today in [(reference, date(2026, 11, 30)), (reference, date(2026, 12, 31)),
-                                 ('example.test/image@sha256:' + 'b' * 64, date(2026, 12, 1)),
-                                 ('example.test/other@sha256:' + 'a' * 64, date(2026, 12, 1)),
-                                 ('example.test/image:latest', date(2026, 12, 1)), (None, date(2026, 12, 1))]:
-                result = S['evaluate'](value, image, records, today)
-                self.assertEqual(len(result['blocking']) + len(result['unreviewed_high']), 1)
-                self.assertFalse(result['accepted'])
+class VulnerabilityExceptionTests(unittest.TestCase):
+    def setUp(self):
+        self.advisory = "CVE-2026-1000"
+        self.today = date(2026, 12, 16)
+        self.finding = {"VulnerabilityID": self.advisory, "Severity": "HIGH",
+                        "PkgName": "test-package", "InstalledVersion": "1.0"}
+        self.image = {"type": "image", "scope": TEST_IMAGE, "severity": "HIGH",
+                      "advisories": [self.advisory], "accepted_on": "2026-12-16",
+                      "accepted_by": "maintainer@example.com", "accepted_reason": "Awaiting an upstream rebuild."}
+        self.dependency = {**self.image, "type": "dependency", "scope": "source",
+                           "package": "test-package", "installed_version": "1.0",
+                           "dependencies_sha256": SECURITY["dependency_checksum"]("source", report(self.finding))}
+        del self.dependency["accepted_reason"]
 
-    def test_active_image_exception_accepts_new_critical_findings(self):
-        reference = 'example.test/image@sha256:' + 'a' * 64
-        records = exceptions()
-        value = report('HIGH', '1')
-        value['Results'][0]['Vulnerabilities'].append({
-            'VulnerabilityID': 'CVE-NEW', 'PkgName': 'new-package', 'InstalledVersion': '2',
-            'Severity': 'CRITICAL', 'FixedVersion': ''})
-        result = S['evaluate'](value, reference, records, date(2026, 12, 1))
-        self.assertFalse(result['blocking'])
-        self.assertEqual(len(result['accepted']), 2)
-        self.assertEqual(result['accepted'][1]['VulnerabilityID'], 'CVE-NEW')
-        self.assertEqual(len(value['Results'][0]['Vulnerabilities']), 2)
+    def policy(self, *entries):
+        return json.dumps({"schema": 5, "exceptions": entries})
 
-    def test_os_exception_does_not_cover_inventory_errors_or_other_versions(self):
-        value = report('HIGH', '1')
-        os_info = {'Family': 'alpine', 'Name': '3.20.3'}
-        value['Metadata'] = {'OS': {**os_info, 'EOSL': True}}
-        value['Results'].append({'Class': 'os-pkgs', 'Packages': [{'Name': 'musl', 'Version': '1'}]})
-        records = exceptions(os_info)
-        reference = next(iter(records))
-        result = S['evaluate'](value, reference, records, date(2026, 12, 1))
-        self.assertEqual(len(result['accepted_os']), 1)
-        with self.assertRaisesRegex(ValueError, 'end of support'):
-            S['evaluate'](value, reference, exceptions(), date(2026, 12, 1))
-        for today in (date(2026, 11, 30), date(2026, 12, 31)):
-            with self.assertRaisesRegex(ValueError, 'end of support'):
-                S['evaluate'](value, reference, records, today)
-        for field, changed in [('Family', 'debian'), ('Name', '3.19.0')]:
-            value['Metadata']['OS'] = {**os_info, 'EOSL': True, field: changed}
-            with self.assertRaisesRegex(ValueError, 'end of support'):
-                S['evaluate'](value, reference, records, date(2026, 12, 1))
-        value['Metadata']['OS'] = {**os_info, 'EOSL': True}
-        value['Results'].pop()
-        with self.assertRaisesRegex(ValueError, 'OS package inventory'):
-            S['evaluate'](value, reference, records, date(2026, 12, 1))
+    def assess(self, entries, *findings, scope=TEST_IMAGE, today=None):
+        exceptions = SECURITY["parse_vulnerability_exceptions"](self.policy(*entries))
+        return SECURITY["assess"](report(*findings), scope, exceptions, today or self.today)
 
-    def test_active_image_exception_cannot_accept_missing_inventory(self):
-        records = exceptions()
-        for value in [{}, {'Results': []}, {'Results': [{'Packages': []}]}]:
-            with self.assertRaisesRegex(ValueError, 'inventory'):
-                S['evaluate'](value, next(iter(records)), records, date(2026, 12, 1))
+    def test_exact_image_and_severity_accept_only_listed_advisories(self):
+        alias = "GHSA-6v7p-g79w-8964"
+        entry = {**self.image, "advisories": [self.advisory, alias]}
+        finding = {**self.finding, "FixedVersion": "2.0"}
+        result = self.assess(
+            [entry], finding, {**finding, "VulnerabilityID": alias, "PkgName": "another-package"},
+            {**finding, "Severity": "CRITICAL"}, {**finding, "VulnerabilityID": "CVE-2026-2000"})
+        self.assertEqual([item["VulnerabilityID"] for item in result["accepted"]], [self.advisory, alias])
+        self.assertEqual(result["accepted"][0]["exception"], entry)
+        self.assertEqual([item["VulnerabilityID"] for item in result["blocking"]], [self.advisory, "CVE-2026-2000"])
+        for scope in ("source", "example.com/other/image@" + DIGEST, TEST_IMAGE[:-1] + "b"):
+            with self.subTest(scope=scope):
+                self.assertEqual(len(self.assess([entry], finding, scope=scope)["blocking"]), 1)
 
-    def test_exception_policy_requires_owner_evidence_and_short_expiry(self):
-        policy = json.loads((ROOT / 'scripts/vulnerability-exceptions.json').read_text())
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'exceptions.json'
-            path.write_text(json.dumps({**policy, 'expires_on': '2027-01-01'}))
-            records = S['load_exceptions'](path)
-            for record in records.values():
-                for field in ('owner', 'reason', 'mitigation', 'tracking', 'accepted_on'):
-                    self.assertEqual(record['metadata'][field], policy[field])
-            for field, invalid in [('owner', ''), ('reason', ''), ('mitigation', ''), ('tracking', ''),
-                                   ('accepted_on', ''), ('expires_on', ''), ('expires_on', '2026-12-01'),
-                                   ('expires_on', '2027-01-02')]:
-                value = {**policy, field: invalid}
-                path.write_text(json.dumps(value))
-                with self.assertRaises(ValueError):
-                    S['load_exceptions'](path)
-            value = json.loads(json.dumps(policy))
-            value['exceptions'][0]['sources'] = []
-            path.write_text(json.dumps(value))
-            with self.assertRaisesRegex(ValueError, 'upstream evidence'):
-                S['load_exceptions'](path)
+    def test_no_expiry_and_available_fix_requires_a_reason(self):
+        entry = {**self.image, "severity": "CRITICAL"}
+        del entry["accepted_reason"]
+        finding = {**self.finding, "Severity": "CRITICAL"}
+        for today, accepted in ((date(2026, 12, 15), False), (self.today, True), (date(2027, 12, 16), True)):
+            with self.subTest(today=today):
+                self.assertEqual(bool(self.assess([entry], finding, today=today)["accepted"]), accepted)
+        fixed = {**finding, "FixedVersion": "2.0"}
+        self.assertEqual(len(self.assess([entry], fixed)["blocking"]), 1)
+        self.assertEqual(len(self.assess([{**entry, "accepted_reason": "Awaiting rebuild."}], fixed)["accepted"]), 1)
+        self.assertEqual(len(self.assess([], finding)["blocking"]), 1)
 
-    def test_exception_policy_requires_unique_immutable_images_and_exact_os(self):
-        policy = json.loads((ROOT / 'scripts/vulnerability-exceptions.json').read_text())
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'exceptions.json'
-            for field, invalid in [('image', 'example.test/image:latest'), ('image', None),
-                                   ('unsupported_os', {}), ('unsupported_os', {'Family': 'alpine'}),
-                                   ('unsupported_os', {'Family': 'alpine', 'Name': ''})]:
-                value = json.loads(json.dumps(policy))
-                value['exceptions'][0][field] = invalid
-                path.write_text(json.dumps(value))
-                with self.assertRaises(ValueError):
-                    S['load_exceptions'](path)
-            policy['exceptions'].append(policy['exceptions'][0])
-            path.write_text(json.dumps(policy))
-            with self.assertRaisesRegex(ValueError, 'Duplicate'):
-                S['load_exceptions'](path)
+    def test_unfixed_high_matches_exact_inventory_package_and_version(self):
+        entries = [self.dependency]
+        result = self.assess(entries, self.finding, scope="source")
+        self.assertEqual(result["blocking"], [])
+        self.assertEqual(len(result["unfixed_high"]), 1)
+        self.assertEqual(result["accepted"][0]["exception"], self.dependency)
+        for change in ({"PkgName": "other"}, {"InstalledVersion": "2.0"}, {"Severity": "CRITICAL"},
+                       {"FixedVersion": "2.0"}, {"VulnerabilityID": "CVE-2026-2000"}):
+            with self.subTest(change=change):
+                self.assertEqual(len(self.assess(entries, {**self.finding, **change}, scope="source")["blocking"]), 1)
+        data = report(self.finding)
+        data["Results"][0]["Packages"][0]["Version"] = "v1.28.0"
+        exceptions = SECURITY["parse_vulnerability_exceptions"](self.policy(*entries))
+        self.assertEqual(len(SECURITY["assess"](data, "source", exceptions, self.today)["blocking"]), 1)
+        self.assertEqual(len(self.assess([self.image], self.finding)["blocking"]), 1)
 
-    def test_changed_policy_requires_a_rescan(self):
-        policy_hash = S['checksum'](ROOT / 'scripts/vulnerability-exceptions.json')
-        for current, saved in [('changed', policy_hash), (policy_hash, 'changed')]:
-            with self.assertRaisesRegex(ValueError, 'rescan'):
-                S['verify_scan_policy']({'exceptions_sha256': current,
-                    'files': {'vulnerability-exceptions.json': saved}}, Path('reports'), [])
+    def test_invalid_or_overlapping_acceptances_fail_closed(self):
+        parse = SECURITY["parse_vulnerability_exceptions"]
+        for malformed in (None, {}, {"schema": 5}, {"schema": 4, "exceptions": []},
+                          {"schema": 5, "exceptions": {}}, {"schema": 5, "exceptions": [None]}):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                parse(json.dumps(malformed))
+        for change in ({"type": []}, {"scope": "example.com/test/image:latest"}, {"scope": "source"},
+                       {"severity": "LOW"}, {"advisories": []}, {"advisories": "*"}, {"advisories": [None]},
+                       {"advisories": [self.advisory] * 2}, {"accepted_by": "maintainer"},
+                       {"accepted_on": "20261216"}, {"accepted_on": None},
+                       {"accepted_reason": ""}, {"expires_on": "2026-12-26"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse(self.policy({**self.image, **change}))
+        for change in ({"dependencies_sha256": "invalid"}, {"package": ""}, {"severity": "CRITICAL"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse(self.policy({**self.dependency, **change}))
+        overlap = {"advisories": [self.advisory, "CVE-2026-2000"]}
+        for entry in (self.image, self.dependency):
+            with self.subTest(scope=entry["scope"]), self.assertRaises(ValueError):
+                parse(self.policy(entry, {**entry, **overlap}))
 
-    def test_publication_reapplies_image_exceptions_and_current_date_to_raw_reports(self):
-        policy_hash = S['checksum'](ROOT / 'scripts/vulnerability-exceptions.json')
-        summary = {'exceptions_sha256': policy_hash, 'files': {'vulnerability-exceptions.json': policy_hash}}
-        images = [{'immutable': reference, 'usage': 'runtime'} for reference in S['load_exceptions']()]
+    def test_image_exception_cannot_cover_unsupported_os_or_missing_inventory(self):
+        exceptions = SECURITY["parse_vulnerability_exceptions"](self.policy(self.image))
+        data = report({**self.finding, "FixedVersion": "2.0"}, {**self.finding, "Severity": "CRITICAL"},
+                      os_info={"Family": "alpine", "Name": "3.20.3", "EOSL": True})
+        data["Results"].append({"Class": "os-pkgs", "Packages": [{"Name": "musl", "Version": "1"}]})
+        with self.assertRaisesRegex(SECURITY["UnsupportedImageOS"], "end of support") as error:
+            SECURITY["assess"](data, TEST_IMAGE, exceptions, self.today)
+        self.assertEqual(len(error.exception.assessment["accepted"]), 1)
+        self.assertEqual(len(error.exception.assessment["blocking"]), 1)
+        for data in ({}, {"Results": []}, {"Results": [{"Packages": []}]}):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "inventory"):
+                SECURITY["assess"](data, TEST_IMAGE, exceptions, self.today)
+
+    def test_publication_rechecks_mixed_acceptances_and_policy_checksum(self):
+        verify = SECURITY["verify_scan_policy"]
+        image = {"immutable": TEST_IMAGE, "usage": "runtime"}
         with tempfile.TemporaryDirectory() as temporary:
             reports = Path(temporary)
-            source = report()
-            source['Results'][0]['Vulnerabilities'] = []
-            (reports / 'source.json').write_text(json.dumps(source))
-            for index in range(len(images)):
-                (reports / f'external-{index:02d}.json').write_text(json.dumps(report('CRITICAL')))
-            S['verify_scan_policy'](summary, reports, images, date(2026, 12, 1))
-            for today in (date(2026, 11, 30), date(2026, 12, 31)):
-                with self.assertRaisesRegex(ValueError, 'expired exceptions'):
-                    S['verify_scan_policy'](summary, reports, images, today)
-            (reports / 'source.json').write_text(json.dumps(report('CRITICAL')))
-            with self.assertRaisesRegex(ValueError, 'source'):
-                S['verify_scan_policy'](summary, reports, images, date(2026, 12, 1))
-            (reports / 'source.json').write_text(json.dumps(source))
-            (reports / 'external-00.json').write_text('{}')
-            with self.assertRaisesRegex(ValueError, 'inventory'):
-                S['verify_scan_policy'](summary, reports, images, date(2026, 12, 1))
-            (reports / 'external-00.json').unlink()
-            with self.assertRaises(FileNotFoundError):
-                S['verify_scan_policy'](summary, reports, images, date(2026, 12, 1))
+            path = reports / "vulnerability-exceptions.json"
+            path.write_text(self.policy(self.image, self.dependency))
+            summary = {"files": {path.name: SECURITY["checksum"](path)}}
+            (reports / "source.json").write_text(json.dumps(report(self.finding)))
+            image_report = reports / "external-00.json"
+            finding = {**self.finding, "FixedVersion": "2.0"}
+            image_report.write_text(json.dumps(report(finding)))
+            with patch.dict(verify.__globals__, VULNERABILITY_EXCEPTIONS=path):
+                verify(summary, reports, [image], self.today)
+                with self.assertRaisesRegex(ValueError, "Unaccepted findings remain: source"):
+                    verify(summary, reports, [image], date(2026, 12, 15))
+                image_report.write_text(json.dumps(report({**finding, "VulnerabilityID": "CVE-2026-2000"})))
+                with self.assertRaisesRegex(ValueError, "Unaccepted findings remain: external-00"):
+                    verify(summary, reports, [image], self.today)
+                image_report.write_text("{}")
+                with self.assertRaisesRegex(ValueError, "inventory"):
+                    verify(summary, reports, [image], self.today)
+                image_report.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    verify(summary, reports, [image], self.today)
+                path.write_text(path.read_text() + "\n")
+                with self.assertRaisesRegex(ValueError, "policy changed"):
+                    verify(summary, reports, [image], self.today)
 
-    def test_missing_inventory_and_unsupported_os_fail(self):
-        for value in [{}, {'Results': []}, {'Results': [{'Packages': []}]}]:
-            with self.assertRaisesRegex(ValueError, 'inventory'):
-                S['assess'](value, image=True)
-        value = report()
-        value['Metadata'] = {'OS': {'Family': 'alpine', 'Name': '3.18', 'EOSL': True}}
-        with self.assertRaisesRegex(ValueError, 'end of support'):
-            S['assess'](value, image=True)
 
-    def test_go_inventory_requires_a_versioned_standard_library(self):
-        value = report()
-        value['Results'][0]['Packages'] = [{'Name': 'some/module', 'Version': 'v1'}]
-        with self.assertRaisesRegex(ValueError, 'standard library'):
-            S['assess'](value, image=True)
-
+class IntegrityTests(unittest.TestCase):
     def test_source_unpack_rejects_traversal_and_links(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -303,7 +341,7 @@ class PolicyTests(unittest.TestCase):
                     member.type = kind
                     archive.addfile(member, io.BytesIO())
                 with self.assertRaisesRegex(ValueError, 'Unsafe'):
-                    S['unpack_source'](root / 'source.tar.gz', root / 'out')
+                    SECURITY['unpack_source'](root / 'source.tar.gz', root / 'out')
 
     def test_sbom_needs_inventory_and_exact_source_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -311,7 +349,7 @@ class PolicyTests(unittest.TestCase):
             for value in [{}, {'bomFormat': 'CycloneDX', 'components': [{}]}]:
                 path.write_text(json.dumps(value))
                 with self.assertRaises(ValueError):
-                    S['check_sbom'](path, 'a' * 40)
+                    SECURITY['check_sbom'](path, 'a' * 40)
 
     def test_fixture_exclusion_expires_on_any_file_change(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -319,27 +357,29 @@ class PolicyTests(unittest.TestCase):
             path = root / 'fixture.yaml'
             path.write_text('synthetic fixture\n')
             finding = {'File': str(path), 'RuleID': 'test-rule'}
-            exclusions = {'fixture.yaml': {'rules': ['test-rule'], 'sha256': S['checksum'](path)}}
-            self.assertTrue(S['secret_is_fixture'](finding, root, exclusions))
+            exclusions = {'fixture.yaml': {'rules': ['test-rule'], 'sha256': SECURITY['checksum'](path)}}
+            self.assertTrue(SECURITY['secret_is_fixture'](finding, root, exclusions))
             path.write_text('different fixture\n')
-            self.assertFalse(S['secret_is_fixture'](finding, root, exclusions))
+            self.assertFalse(SECURITY['secret_is_fixture'](finding, root, exclusions))
 
 
-class ReleaseTests(unittest.TestCase):
+class ReleaseSelectionTests(unittest.TestCase):
     def test_selects_latest_stable_and_only_newer_rc(self):
         releases = [{'tag_name': value} for value in ['1.2.0', '1.1.9', '1.3.0-rc.2', '1.3.0-rc.10', '1.1.0-rc.9']]
-        self.assertEqual(S['select_releases'](releases)['include'], [{'tag': '1.2.0'}, {'tag': '1.3.0-rc.10'}])
-        self.assertEqual(S['select_releases'](releases, '1.1.9')['include'], [{'tag': '1.1.9'}])
+        self.assertEqual(SECURITY['select_releases'](releases)['include'], [{'tag': '1.2.0'}, {'tag': '1.3.0-rc.10'}])
+        self.assertEqual(SECURITY['select_releases'](releases, '1.1.9')['include'], [{'tag': '1.1.9'}])
         with self.assertRaises(ValueError):
-            S['select_releases'](releases, '1.9.9')
+            SECURITY['select_releases'](releases, '1.9.9')
 
     def test_missing_release_evidence_and_drafts_do_not_pass(self):
         with self.assertRaises(ValueError):
-            S['select_releases']([])
+            SECURITY['select_releases']([])
         with self.assertRaises(ValueError):
-            S['select_releases']([{'tag_name': '1.2.0', 'draft': True}], published_tags=['1.2.0'])
-        self.assertEqual(S['select_releases']([], published_tags=['1.2.0'])['include'], [{'tag': '1.2.0'}])
+            SECURITY['select_releases']([{'tag_name': '1.2.0', 'draft': True}], published_tags=['1.2.0'])
+        self.assertEqual(SECURITY['select_releases']([], published_tags=['1.2.0'])['include'], [{'tag': '1.2.0'}])
 
+
+class QualificationTests(unittest.TestCase):
     def test_release_identity_accepts_a_commit_on_the_protected_branch(self):
         commit = 'a' * 40
         responses = {
@@ -347,8 +387,8 @@ class ReleaseTests(unittest.TestCase):
             'repos/example/repo/branches/main': {'protected': True},
             f'repos/example/repo/compare/{commit}...main': {'merge_base_commit': {'sha': commit}},
         }
-        with patch.dict(R['qualify'].__globals__, {'api': responses.__getitem__}):
-            R['qualify']('example/repo', commit)
+        with patch.dict(RELEASE['qualify'].__globals__, {'api': responses.__getitem__}):
+            RELEASE['qualify']('example/repo', commit)
 
     def test_release_qualification_rejects_unprotected_or_unrelated_commit(self):
         commit = 'a' * 40
@@ -359,33 +399,33 @@ class ReleaseTests(unittest.TestCase):
                     'repos/example/repo/branches/main': {'protected': protected},
                     f'repos/example/repo/compare/{commit}...main': {'merge_base_commit': {'sha': ancestor}},
                 }
-                with patch.dict(R['qualify'].__globals__, {'api': responses.__getitem__}), self.assertRaisesRegex(ValueError, message):
-                    R['qualify']('example/repo', commit)
+                with patch.dict(RELEASE['qualify'].__globals__, {'api': responses.__getitem__}), self.assertRaisesRegex(ValueError, message):
+                    RELEASE['qualify']('example/repo', commit)
 
     def test_older_stable_and_rc_cannot_advance_latest(self):
         releases = [{'tag_name': '2.0.0'}, {'tag_name': '3.0.0-rc.1', 'prerelease': True}]
-        self.assertFalse(R['advances_latest']('1.9.9', releases))
-        self.assertFalse(R['advances_latest']('3.0.0-rc.2', releases))
-        self.assertTrue(R['advances_latest']('2.1.0', releases))
+        self.assertFalse(RELEASE['advances_latest']('1.9.9', releases))
+        self.assertFalse(RELEASE['advances_latest']('3.0.0-rc.2', releases))
+        self.assertTrue(RELEASE['advances_latest']('2.1.0', releases))
 
     def test_release_tag_must_have_a_valid_version_and_match_the_commit(self):
-        security = R['check_tag'].__globals__['SECURITY']
+        security = RELEASE['check_tag'].__globals__['SECURITY']
         commit = 'a' * 40
         with patch.object(security, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=commit + '\n')):
-            R['check_tag']('1.2.3', commit)
+            RELEASE['check_tag']('1.2.3', commit)
             with self.assertRaisesRegex(ValueError, 'does not identify this commit'):
-                R['check_tag']('1.2.3', 'b' * 40)
+                RELEASE['check_tag']('1.2.3', 'b' * 40)
             with self.assertRaisesRegex(ValueError, 'Invalid release tag'):
-                R['check_tag']('v1.2.3', commit)
+                RELEASE['check_tag']('v1.2.3', commit)
 
     def test_publication_refuses_to_replace_a_registry_tag(self):
-        security = R['publish'].__globals__['SECURITY']
+        security = RELEASE['publish'].__globals__['SECURITY']
         manifest = {'packages': {'api': {'image': 'example.test/api', 'image_digest': 'sha256:' + 'a' * 64}}}
         with patch.object(security, 'verify', return_value=manifest), patch.object(security, 'run') as run:
-            with patch.dict(R['publish'].__globals__, {'pages': lambda path: []}):
+            with patch.dict(RELEASE['publish'].__globals__, {'pages': lambda path: []}):
                 with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, stdout='sha256:' + 'b' * 64)):
                     with self.assertRaisesRegex(ValueError, 'already identifies another package'):
-                        R['publish']('example/repo', Path('candidate'), Path('reports'), '1.2.3', 'a' * 40, 1, 2, 3)
+                        RELEASE['publish']('example/repo', Path('candidate'), Path('reports'), '1.2.3', 'a' * 40, 1, 2, 3)
         run.assert_not_called()
 
     def test_scan_bundle_is_reproducible_after_partial_upload(self):
@@ -394,8 +434,8 @@ class ReleaseTests(unittest.TestCase):
             reports = root / 'reports'
             reports.mkdir()
             (reports / 'scan.json').write_text('{}\n')
-            R['bundle_reports'](reports, root / 'a.tar.gz')
-            R['bundle_reports'](reports, root / 'b.tar.gz')
+            RELEASE['bundle_reports'](reports, root / 'a.tar.gz')
+            RELEASE['bundle_reports'](reports, root / 'b.tar.gz')
             self.assertEqual((root / 'a.tar.gz').read_bytes(), (root / 'b.tar.gz').read_bytes())
 
 

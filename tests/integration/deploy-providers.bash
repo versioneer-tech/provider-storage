@@ -9,6 +9,11 @@ INTEGRATION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${INTEGRATION_DIR}/lib.bash"
 
 backend="$(selected_backend "${1:-}" "$0")"
+mode="${2:-}"
+if [[ -n "${mode}" && ( "${backend}" != minio || "${mode}" != --candidate ) ]] || (($# > 2)); then
+  printf 'Use --candidate only with the MinIO profile.\n' >&2
+  exit 1
+fi
 
 install_crossplane() {
   require_command helm
@@ -127,7 +132,9 @@ install_minio() {
     "${MANIFEST_DIR}/provider-configs/minio.yaml" \
     INTEGRATION_NAMESPACE "${INTEGRATION_NAMESPACE}"
   kube apply -f "${MANIFEST_DIR}/environment-configs/minio.yaml"
-  kube apply -f "${REPO_ROOT}/minio/composition.yaml"
+  if [[ "${mode}" != --candidate ]]; then
+    kube apply -f "${REPO_ROOT}/minio/composition.yaml"
+  fi
 }
 
 install_aws() {
@@ -197,7 +204,9 @@ main() {
 
   kube apply -f "${MANIFEST_DIR}/namespaces.yaml"
   install_crossplane
-  install_common_api
+  if [[ "${mode}" != --candidate ]]; then
+    install_common_api
+  fi
   "install_${backend}"
 
   kube get providers.pkg.crossplane.io,functions.pkg.crossplane.io

@@ -5,14 +5,21 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if (($#)); then
-  BACKENDS=("$@")
+python="${PROVIDER_STORAGE_PYTHON:-python3}"
+BACKENDS=(minio aws otc ovh cloudferro)
+if (($# == 0)) || [[ $# == 1 && $1 == fast ]]; then
+  "${python}" "${REPO_ROOT}/scripts/build-composition.py" --check
+  "${python}" -m unittest discover -s "${REPO_ROOT}/tests" -p 'test_*.py' --durations 5
+  if (($#)); then
+    exit 0
+  fi
+  "${python}" "${REPO_ROOT}/scripts/provider-dependencies.py"
+  "${REPO_ROOT}/tests/dependencies.bash"
 else
-  BACKENDS=(minio aws otc ovh cloudferro)
+  BACKENDS=("$@")
+  "${python}" "${REPO_ROOT}/scripts/build-composition.py" --check -- "${BACKENDS[@]}"
 fi
-"${PROVIDER_STORAGE_PYTHON:-python3}" -m unittest discover -s "${REPO_ROOT}/tests" -p 'test_*.py'
-"${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/provider-dependencies.py"
-"${REPO_ROOT}/tests/dependencies.bash"
+
 TMP_DIR="$(mktemp -d)"
 RENDER_NETWORK="provider-storage-render-${TMP_DIR##*/}"
 RENDER_NETWORK_CREATED=0
@@ -30,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-CROSSPLANE_IMAGE="$("${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/components.py" --image xpkg.crossplane.io/crossplane/crossplane)"
+CROSSPLANE_IMAGE="$("${python}" "${REPO_ROOT}/scripts/components.py" --image xpkg.crossplane.io/crossplane/crossplane)"
 : "${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR:=${REPO_ROOT}/build/crossplane-cache}"
 [[ "${PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR}" == /* ]] || {
   printf 'PROVIDER_STORAGE_CROSSPLANE_CACHE_DIR must be an absolute path.\n' >&2
@@ -59,7 +66,7 @@ render() {
 }
 
 prepare_render_runtime() {
-  "${PROVIDER_STORAGE_PYTHON:-python3}" - "${REPO_ROOT}" "${TMP_DIR}" "${RENDER_NETWORK}" <<'PY'
+  "${python}" - "${REPO_ROOT}" "${TMP_DIR}" "${RENDER_NETWORK}" "${BACKENDS[@]}" <<'PY'
 from pathlib import Path
 import sys
 import yaml
@@ -67,7 +74,7 @@ root, work = map(Path, sys.argv[1:3])
 network = sys.argv[3]
 (work / 'functions').mkdir()
 names = set()
-for backend in ('minio', 'aws', 'otc', 'ovh', 'cloudferro'):
+for backend in sys.argv[4:]:
     documents = list(yaml.safe_load_all((root / backend / 'dependencies/functions.yaml').read_text()))
     for item in documents:
         if not item:
@@ -94,8 +101,7 @@ validate_shell_syntax() {
   while IFS= read -r -d '' script; do
     bash -n "${script}"
   done < <(
-    find "${REPO_ROOT}" -type f \( -name '*.bash' -o -name '*.sh' \) -print0 |
-      sort -z
+    find "${REPO_ROOT}/scripts" "${REPO_ROOT}/tests" -type f \( -name '*.bash' -o -name '*.sh' \) -print0
   )
 }
 
@@ -171,7 +177,7 @@ validate_schemas() {
     return 1
   }
   local extensions="${TMP_DIR}/validation/${backend}-extensions.yaml"
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/tests/schemas.py" \
+  "${python}" "${REPO_ROOT}/tests/schemas.py" \
     "${validation_resources}" "${extensions}"
   crossplane resource validate \
     "${REPO_ROOT}/xrd.yaml,${REPO_ROOT}/${backend}/dependencies/02-providers.yaml" \
@@ -252,7 +258,7 @@ validate_cloudferro_composition() {
     --observed-resources "${REPO_ROOT}/cloudferro/tests/observed/credential-ready.yaml" >"${credential}"
   render cloudferro "${REPO_ROOT}/cloudferro/tests/fixtures/002-buckets.yaml" \
     --required-resources "${REPO_ROOT}/cloudferro/tests/required/002-buckets.yaml" >"${second}"
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/tests/cloudferro.py" \
+  "${python}" "${REPO_ROOT}/tests/cloudferro.py" \
     "${base}" "${credential}" "${second}"
   queue_schema_validation cloudferro "${base}"
   queue_schema_validation cloudferro "${credential}"
@@ -280,14 +286,6 @@ run_backend() {
   local backend="$1"
   local source name observed required
   local -a render_args base_args
-
-  case "${backend}" in
-    minio|aws|otc|ovh) ;;
-    *)
-      printf 'Unknown backend: %s (expected minio, aws, otc, ovh, or cloudferro)\n' "${backend}" >&2
-      exit 1
-      ;;
-  esac
 
   base_args=()
   if [[ "${backend}" == "ovh" ]]; then
@@ -328,14 +326,15 @@ main() {
   require_command crossplane
   require_command dyff
   require_command yq
-  require_command jq
+  if (($# == 0)); then
+    require_command jq
+    validate_shell_syntax
+    "${python}" "${REPO_ROOT}/tests/bootstrap-iam.py" --durations 5
+  fi
   prepare_render_runtime
 
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/scripts/build-composition.py" --check
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/tests/function-runtime.py" "${BACKENDS[@]}"
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/tests/integration/access-checks.py" "${BACKENDS[@]}"
-  validate_shell_syntax
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${REPO_ROOT}/tests/bootstrap-iam.py"
+  "${python}" "${REPO_ROOT}/tests/function-runtime.py" "${BACKENDS[@]}"
+  "${python}" "${REPO_ROOT}/tests/integration/access-checks.py" "${BACKENDS[@]}"
 
   local backend
   for backend in "${BACKENDS[@]}"; do
@@ -355,7 +354,11 @@ main() {
     validate_schemas "${backend}"
   done
 
-  printf 'All Composition unit tests passed.\n'
+  if (($#)); then
+    printf 'Composition unit tests passed for %s.\n' "${BACKENDS[*]}"
+  else
+    printf 'All Composition unit tests passed.\n'
+  fi
 }
 
-main
+main "$@"
