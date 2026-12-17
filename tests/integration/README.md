@@ -229,6 +229,9 @@ Storage XRD or backend Compositions. Follow the
 
 ### Run MinIO against a clean candidate
 
+The runner pins both MinIO Storages to the CompositionRevision installed from
+the candidate for the S3 and credential checks.
+
 Start from a clean checkout. If you already have the checked candidate for
 this commit in `build/candidate`, skip the preparation command. Otherwise
 prepare it in a checkout where that directory does not yet exist.

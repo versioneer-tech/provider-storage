@@ -36,6 +36,16 @@ def check_tag(tag, commit):
         raise ValueError('Release tag does not identify this commit')
 
 
+def check_remote_tag(repository, tag, commit):
+    if not SECURITY.VERSION.fullmatch(tag):
+        raise ValueError('Invalid release tag')
+    target = api(f'repos/{repository}/git/ref/tags/{tag}')['object']
+    while target['type'] == 'tag':
+        target = api(f"repos/{repository}/git/tags/{target['sha']}")['object']
+    if target['type'] != 'commit' or target['sha'] != commit:
+        raise ValueError('Remote release tag does not match the checked commit')
+
+
 def qualify(repository, commit):
     branch = api(f'repos/{repository}')['default_branch']
     info = api(f'repos/{repository}/branches/{quote(branch, safe="")}')
@@ -46,13 +56,66 @@ def qualify(repository, commit):
         raise ValueError('The release commit is not on the default branch')
 
 
-def advances_latest(tag, releases):
+def registry_tags():
+    tags = set()
+    for package in SECURITY.PACKAGES:
+        image = f'{SECURITY.REPOSITORY}/{package}'
+        tags.update(SECURITY.registry_query('ls', image).splitlines())
+    return tags
+
+
+def missing_release_evidence(releases, package_tags):
+    known = {item['tag_name'] for item in releases}
+    missing = {tag for tag in package_tags - known
+               if SECURITY.VERSION.fullmatch(tag) and ('-' not in tag or '-rc.' in tag)}
+    if not missing:
+        return []
+    # Apply the scheduled coverage rules to the registry history as well.
+    combined = releases + [{'tag_name': tag, 'prerelease': '-' in tag} for tag in missing]
+    return [item['tag'] for item in SECURITY.select_releases(combined)['include'] if item['tag'] in missing]
+
+
+def advances_latest(tag, releases, package_tags=()):
     if '-' in tag:
         return False
-    versions = [tuple(map(int, item['tag_name'].split('.'))) for item in releases
-                if not item.get('draft') and not item.get('prerelease') and
-                SECURITY.VERSION.fullmatch(item['tag_name']) and '-' not in item['tag_name']]
+    stable = {item['tag_name'] for item in releases if not item['draft'] and not item.get('prerelease')}
+    versions = [tuple(map(int, value.split('.'))) for value in stable.union(package_tags)
+                if SECURITY.VERSION.fullmatch(value) and '-' not in value]
     return not versions or tuple(map(int, tag.split('.'))) >= max(versions)
+
+
+def find_release(repository, tag):
+    matches = [item for item in pages(f'repos/{repository}/releases') if item['tag_name'] == tag]
+    if len(matches) > 1:
+        raise ValueError('Multiple releases match the publication tag')
+    return matches[0] if matches else None
+
+
+def release_assets(release):
+    assets = {item['name']: item for item in release['assets']}
+    if len(assets) != len(release['assets']):
+        raise ValueError('Release has duplicate assets')
+    return assets
+
+
+def verify_release_checksums(destination, assets, inputs):
+    checksums = {}
+    for line in (destination / 'release-checksums.txt').read_text().splitlines():
+        digest, separator, name = line.partition('  ')
+        digest = 'sha256:' + digest
+        if not separator or not SECURITY.DIGEST.fullmatch(digest) or name in checksums:
+            raise ValueError('Invalid release checksum list')
+        checksums[name] = digest
+    if set(checksums) != assets.keys() - {'release-checksums.txt'} or not inputs <= checksums.keys():
+        raise ValueError('Incomplete release checksum inventory')
+    for name, digest in checksums.items():
+        if assets[name].get('digest') and assets[name]['digest'] != digest:
+            raise ValueError('Release asset metadata differs: ' + name)
+        if name in inputs and 'sha256:' + SECURITY.checksum(destination / name) != digest:
+            raise ValueError('Downloaded release asset differs: ' + name)
+    checksum_asset = assets['release-checksums.txt'].get('digest')
+    if checksum_asset and checksum_asset != 'sha256:' + SECURITY.checksum(destination / 'release-checksums.txt'):
+        raise ValueError('Release checksum asset differs')
 
 
 def download(repository, tag, destination):
@@ -61,10 +124,27 @@ def download(repository, tag, destination):
     release = api(f'repos/{repository}/releases/tags/{tag}')
     if release['draft']:
         raise ValueError('Draft releases cannot be scanned')
+    assets = release_assets(release)
+    inputs = SECURITY.candidate_files() | {'security-manifest.json', 'publication.json'}
+    required = inputs | {'release-checksums.txt', 'scan-records.tar.gz', 'bootstrap-iam.sh'}
+    if not required <= assets.keys():
+        raise ValueError('Missing published release assets: ' + ', '.join(sorted(required - assets.keys())))
     destination.mkdir(parents=True, exist_ok=False)
-    for name in sorted(SECURITY.candidate_files() | {'security-manifest.json'}):
-        SECURITY.run(['gh', 'release', 'download', tag, '--repo', repository, '--pattern', name, '--dir', destination])
+    patterns = [value for name in sorted(inputs | {'release-checksums.txt'}) for value in ('--pattern', name)]
+    SECURITY.run(['gh', 'release', 'download', tag, '--repo', repository, '--dir', destination, *patterns])
+    verify_release_checksums(destination, assets, inputs)
     manifest = SECURITY.verify(destination, version=tag)
+    check_remote_tag(repository, tag, manifest['commit'])
+    publication = json.loads((destination / 'publication.json').read_text())
+    digests = {name: item['image_digest'] for name, item in manifest['packages'].items()}
+    if (publication.get('repository') != repository or publication.get('commit') != manifest['commit']
+            or publication.get('package_digests') != digests
+            or any(type(publication.get(field)) is not int or publication[field] <= 0
+                   for field in ('candidate_artifact_id', 'reports_artifact_id', 'workflow_run_id'))):
+        raise ValueError('Publication record does not match this release')
+    manifest_hash = publication.get('candidate_manifest_sha256')
+    if manifest_hash is not None and manifest_hash != SECURITY.checksum(destination / 'security-manifest.json'):
+        raise ValueError('Publication record does not match the saved manifest')
     for item in manifest['packages'].values():
         reference = item['image'] + '@' + item['image_digest']
         actual = SECURITY.run([SECURITY.tool('crane'), 'digest', reference], capture_output=True, text=True).stdout.strip()
@@ -84,10 +164,44 @@ def bundle_reports(reports, target):
                         bundle.addfile(info, source)
 
 
+def upload_assets(repository, tag, assets):
+    release = find_release(repository, tag)
+    if release is None:
+        SECURITY.run(['gh', 'release', 'create', tag, '--repo', repository, '--verify-tag', '--draft',
+                      '--generate-notes', *(['--prerelease'] if '-' in tag else [])])
+        release = find_release(repository, tag)
+        if release is None:
+            raise ValueError('Could not find the newly created release draft')
+    existing = release_assets(release)
+    expected = {path.name for path in assets}
+    if existing.keys() - expected:
+        raise ValueError('Release has unexpected assets')
+    if existing and 'publication.json' not in existing:
+        raise ValueError('Existing assets have no saved candidate and report identity')
+    if not release['draft'] and existing.keys() != expected:
+        raise ValueError('Published release is missing a checked asset')
+    # Check all existing bytes before uploading any missing asset.
+    with tempfile.TemporaryDirectory(prefix='storage-release-assets-') as temporary:
+        for path in assets:
+            if path.name in existing:
+                # The asset ID also identifies assets on an unpublished draft.
+                asset = existing[path.name]
+                downloaded = Path(temporary) / path.name
+                with downloaded.open('wb') as output:
+                    SECURITY.run(['gh', 'api', f"repos/{repository}/releases/assets/{asset['id']}",
+                                  '-H', 'Accept: application/octet-stream'], stdout=output)
+                if SECURITY.checksum(downloaded) != SECURITY.checksum(path):
+                    raise ValueError('Existing release asset differs: ' + path.name)
+    for path in assets:
+        if path.name not in existing:
+            SECURITY.run(['gh', 'release', 'upload', tag, '--repo', repository, path])
+    return release['draft']
+
+
 def publish(repository, candidate, reports, tag, commit, candidate_id, reports_id, run_id):
     manifest = SECURITY.verify(candidate, reports, version=tag, commit=commit)
-    releases = pages(f'repos/{repository}/releases')
-    existing_release = next((item for item in releases if item['tag_name'] == tag), None)
+    check_remote_tag(repository, tag, commit)
+    missing = set()
     for item in manifest['packages'].values():
         reference = item['image'] + ':' + tag
         existing = subprocess.run([str(SECURITY.tool('crane')), 'digest', reference], capture_output=True, text=True)
@@ -96,70 +210,88 @@ def publish(repository, candidate, reports, tag, commit, candidate_id, reports_i
         if existing.returncode:
             if not any(word in existing.stderr for word in ('MANIFEST_UNKNOWN', 'NAME_UNKNOWN')):
                 raise ValueError('Cannot establish whether the publication tag exists')
-            SECURITY.run([SECURITY.tool('crane'), 'push', candidate / item['file'], reference])
-        actual = SECURITY.run([SECURITY.tool('crane'), 'digest', reference], capture_output=True, text=True).stdout.strip()
-        if actual != item['image_digest']:
-            raise ValueError('Registry did not preserve the checked package manifest')
+            missing.add(reference)
     bundle_reports(reports, candidate / 'scan-records.tar.gz')
     SECURITY.write_json(candidate / 'publication.json', {
         'repository': repository, 'commit': commit,
         'package_digests': {name: item['image_digest'] for name, item in manifest['packages'].items()},
-        'candidate_artifact_id': candidate_id, 'reports_artifact_id': reports_id, 'workflow_run_id': run_id})
+        'candidate_artifact_id': candidate_id, 'reports_artifact_id': reports_id, 'workflow_run_id': run_id,
+        'candidate_manifest_sha256': SECURITY.checksum(candidate / 'security-manifest.json'),
+        'scan_summary_sha256': SECURITY.checksum(reports / 'scan-summary.json')})
     with tempfile.TemporaryDirectory(prefix='storage-release-source-') as temporary:
         source = Path(temporary)
         SECURITY.unpack_source(candidate / 'source.tar.gz', source)
         (candidate / 'bootstrap-iam.sh').write_bytes((source / 'scripts/bootstrap-iam.sh').read_bytes())
-    assets = [candidate / name for name in (*manifest['files'], 'security-manifest.json', 'scan-records.tar.gz', 'publication.json', 'bootstrap-iam.sh')]
+    # Bind the draft to the original inputs before any other upload.
+    assets = [candidate / name for name in ('publication.json', *manifest['files'], 'security-manifest.json',
+                                            'scan-records.tar.gz', 'bootstrap-iam.sh')]
     # Source and aggregate SBOMs already belong to the candidate inventory.
     assets.extend(path for path in sorted(reports.glob('*.cdx.json')) if path.name not in {p.name for p in assets})
     checksums = candidate / 'release-checksums.txt'
     checksums.write_text(''.join(f'{SECURITY.checksum(path)}  {path.name}\n' for path in sorted(assets)))
     assets.append(checksums)
-    latest = advances_latest(tag, releases)
-    if not existing_release:
-        SECURITY.run(['gh', 'release', 'create', tag, '--repo', repository, '--verify-tag', '--generate-notes',
-                      '--latest=' + str(latest).lower(), *(['--prerelease'] if '-' in tag else []), *assets])
-    else:
-        remote = {item['name']: item for item in existing_release['assets']}
-        for path in assets:
-            if path.name in remote:
-                if remote[path.name].get('digest') != 'sha256:' + SECURITY.checksum(path):
-                    raise ValueError('Existing release asset differs: ' + path.name)
-            else:
-                SECURITY.run(['gh', 'release', 'upload', tag, '--repo', repository, path])
-        SECURITY.run(['gh', 'release', 'edit', tag, '--repo', repository, '--draft=false',
+    draft = upload_assets(repository, tag, assets)
+    if missing and not draft:
+        raise ValueError('Published release is missing a registry tag')
+    for item in manifest['packages'].values():
+        reference = item['image'] + ':' + tag
+        if reference in missing:
+            SECURITY.run([SECURITY.tool('crane'), 'push', candidate / item['file'], reference])
+        actual = SECURITY.run([SECURITY.tool('crane'), 'digest', reference], capture_output=True, text=True).stdout.strip()
+        if actual != item['image_digest']:
+            raise ValueError('Registry did not preserve the checked package manifest')
+    if draft:
+        latest = '-' not in tag and advances_latest(tag, pages(f'repos/{repository}/releases'), registry_tags())
+        check_remote_tag(repository, tag, commit)
+        SECURITY.run(['gh', 'release', 'edit', tag, '--repo', repository, '--tag', tag, '--verify-tag', '--draft=false',
                       '--prerelease=' + str('-' in tag).lower(), '--latest=' + str(latest).lower()])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('qualify', 'download', 'publish'):
+    for name in ('qualify', 'download', 'publish', 'latest', 'registry-evidence'):
         child = sub.add_parser(name)
         child.add_argument('--repository', required=True)
-        if name != 'download':
+        if name in {'qualify', 'publish', 'latest'}:
             child.add_argument('--commit', required=True)
-        if name != 'qualify':
+        if name != 'registry-evidence':
             child.add_argument('--tag', required=True)
+        if name in {'download', 'publish'}:
             child.add_argument('--candidate', type=Path, default=Path('build/candidate'))
         if name == 'publish':
             child.add_argument('--reports', type=Path, default=Path('build/security'))
             for field in ('candidate-id', 'reports-id', 'run-id'):
                 child.add_argument('--' + field, type=int, required=True)
-    sub.choices['qualify'].add_argument('--tag', required=True)
     args = parser.parse_args()
     if args.command == 'qualify':
         check_tag(args.tag, args.commit)
+        check_remote_tag(args.repository, args.tag, args.commit)
         qualify(args.repository, args.commit)
     elif args.command == 'download':
         try:
             download(args.repository, args.tag, args.candidate.resolve())
-        except (ValueError, OSError, subprocess.CalledProcessError) as error:
-            SECURITY.write_json(Path('build/security/scan-summary.json'), {'passed': False, 'release_tag': args.tag, 'errors': [str(error)]})
+        except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            reports = Path('build/security')
+            summary = {'passed': False, 'release_tag': args.tag, 'errors': [str(error)], 'scopes': {}}
+            SECURITY.write_json(reports / 'scan-summary.json', summary)
+            SECURITY.write_scan_summary(reports, summary)
             raise
-    else:
+    elif args.command == 'publish':
         publish(args.repository, args.candidate.resolve(), args.reports.resolve(), args.tag, args.commit,
                 args.candidate_id, args.reports_id, args.run_id)
+    elif args.command == 'latest':
+        check_remote_tag(args.repository, args.tag, args.commit)
+        releases = pages(f'repos/{args.repository}/releases')
+        if not any(item['tag_name'] == args.tag and not item['draft'] for item in releases):
+            parser.error('The release must be published before updating documentation')
+        latest = '-' not in args.tag and advances_latest(args.tag, releases, registry_tags())
+        print(str(latest).lower())
+    else:
+        releases = pages(f'repos/{args.repository}/releases')
+        missing = missing_release_evidence(releases, registry_tags())
+        if missing:
+            parser.exit(1, 'Registry tags without visible release evidence: ' + ', '.join(missing) + '\n')
 
 
 if __name__ == '__main__':

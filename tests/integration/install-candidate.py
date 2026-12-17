@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -27,6 +28,8 @@ def main():
     parser.add_argument('--context', required=True)
     parser.add_argument('--backends', nargs='+', default=['minio', 'aws', 'otc', 'ovh', 'cloudferro'])
     parser.add_argument('--allow-dirty', action='store_true')
+    parser.add_argument('--print-minio-selection', action='store_true',
+                        help='Print the installed MinIO Composition and revision names as JSON')
     args = parser.parse_args()
     if args.context not in {'kind-provider-storage-it', 'kind-provider-storage-candidate-it'}:
         parser.error('Use a dedicated Storage Kind cluster')
@@ -35,7 +38,10 @@ def main():
     selected = ['api', *args.backends]
     if len(set(selected)) != len(selected) or not set(selected) <= set(security['PACKAGES']):
         parser.error('Select distinct backend package names')
+    if args.print_minio_selection and 'minio' not in selected:
+        parser.error('Include the MinIO package to select its revision')
     command = [str(ROOT / 'build/tools/kubectl'), '--kubeconfig', args.kubeconfig, '--context', args.context]
+    minio_selection = None
 
     def kube(*values, body=None, timeout=180):
         return subprocess.run([*command, *values], input=json.dumps(body) if body else None,
@@ -118,11 +124,28 @@ def main():
                     owned = any(o.get('kind') == 'ConfigurationRevision' and o.get('name') == current and o.get('controller')
                                 for o in actual.get('metadata', {}).get('ownerReferences', []))
                     if healthy and revision.get('spec', {}).get('image') == references[backend] and owned and actual.get('spec') == document['spec']:
-                        break
+                        if backend != 'minio' or not args.print_minio_selection:
+                            break
+                        snapshots = json.loads(kube('get', 'compositionrevisions', '-o', 'json', '-l',
+                                                    'crossplane.io/composition-name=' + document['metadata']['name']))
+                        matching = [
+                            snapshot for snapshot in snapshots['items']
+                            if any(owner['uid'] == actual['metadata']['uid'] and owner.get('controller') is True
+                                   for owner in snapshot['metadata'].get('ownerReferences', []))
+                            and {key: value for key, value in snapshot['spec'].items()
+                                 if key != 'revision'} == actual['spec']
+                        ]
+                        if matching:
+                            latest = max(matching, key=lambda snapshot: snapshot['spec']['revision'])
+                            minio_selection = {'composition': actual['metadata']['name'],
+                                               'revision': latest['metadata']['name']}
+                            break
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f'{backend} candidate did not install: ' + json.dumps(installed.get('status', {})))
                 time.sleep(2)
-            print('PASS saved ' + backend + ' package installs at ' + references[backend], flush=True)
+            print('PASS saved ' + backend + ' package installs at ' + references[backend], file=sys.stderr, flush=True)
+    if args.print_minio_selection:
+        print(json.dumps(minio_selection))
 
 
 if __name__ == '__main__':

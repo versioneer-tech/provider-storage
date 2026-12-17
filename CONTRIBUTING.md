@@ -215,19 +215,21 @@ publication without an automatic retry.
 
 After qualification, the workflow rechecks protection, tag identity, and branch
 membership. It builds the versioned candidate, installs all six saved packages
-in Kind, runs the MinIO integration suite against those packages, and scans them.
+in Kind, runs the MinIO integration suite against the installed CompositionRevision,
+and scans the candidate.
 The publication job retrieves the candidate and reports by artifact ID.
 It verifies them against the current [scan policy](SECURITY.md#scan-policy)
 and pushes those same archives. Release assets include the six archives,
 IAM bootstrap script, source, CycloneDX SBOMs, security manifest, scan records,
 and checksums.
 
-The tag workflow uses a shared concurrency group. Wait for one release
-to finish before pushing another tag. A later run can replace a pending
-run. Documentation follows artifact publication and uses the release tag
+The tag workflow uses one publication queue with up to 100 pending runs.
+Documentation follows artifact publication and uses the release tag
 for package and source links. Alpha, beta, and RC tags are prereleases.
 Only the newest stable release advances the GitHub release and documentation
-aliases. There is no registry `latest` tag.
+aliases. Both checks use stable versions in GitHub Releases and the registry.
+The documentation check also uses the deployed documentation versions.
+There is no registry `latest` tag.
 
 `required_publication` fails unless qualification, the scanned candidate,
 publication, and versioned documentation succeed. It permits skipped full
@@ -242,10 +244,11 @@ and release asset checksums with those inputs. Stop if evidence is missing
 or differs. Rebuilding the candidate produces a different artifact.
 
 Retry the failed job with the original inputs. The publisher checks existing
-registry tags and asset digests and can add missing assets. A draft can be
-incomplete before `publication.json` is uploaded, so check the original IDs
-even when the file is absent. If publication succeeded and only documentation
-failed, retry the documentation job.
+registry tags and existing asset bytes before adding missing assets. It uploads
+`publication.json` first and checks the remote tag again before publishing the
+draft. A draft with other assets and no publication record requires maintainer
+review. If publication succeeded and only documentation failed, retry the
+documentation job.
 
 ### Rescan a published release
 
@@ -255,7 +258,8 @@ for the [scheduled selection](SECURITY.md#daily-scans-and-retention), or
 enter published tags separated by commas.
 
 Review the summary for each tag. The `security-<tag>-<run>-<attempt>`
-artifact contains the reports and SBOMs. Compare the published tag commit
-with the release's `security-manifest.json` before relying on the result.
+artifact contains the reports and SBOMs. The selection job also reports registry
+tags in scheduled coverage that have no GitHub release. Check that summary
+even when all selected scans pass.
 Assign a maintainer to investigate missing evidence, scanner errors, or
 unaccepted findings. Keep the published artifacts unchanged.

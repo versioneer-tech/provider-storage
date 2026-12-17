@@ -50,19 +50,28 @@ def tool(name):
     return ROOT / "build/tools" / name
 
 
-def registry_digest(reference):
+def registry_query(*arguments):
     for attempt in range(3):
         try:
-            result = run([tool("crane"), "digest", "--platform", "linux/amd64", reference],
-                         capture_output=True, text=True, timeout=90)
-            digest = result.stdout.strip()
-            if not DIGEST.fullmatch(digest):
-                raise ValueError(f"Invalid external image digest: {reference}")
-            return digest
+            return run([tool("crane"), *arguments], stdout=subprocess.PIPE, text=True, timeout=90).stdout
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             if attempt == 2:
                 raise
             time.sleep(2 * (attempt + 1))
+
+
+def registry_digest(reference):
+    digest = registry_query("digest", "--platform", "linux/amd64", reference).strip()
+    if not DIGEST.fullmatch(digest):
+        raise ValueError(f"Invalid external image digest: {reference}")
+    return digest
+
+
+def immutable_image(reference):
+    tagged, _, digest = reference.partition("@")
+    if not DIGEST.fullmatch(digest):
+        raise ValueError(f"Unpinned image: {reference}")
+    return tagged.rsplit(":", 1)[0] + "@" + registry_digest(reference)
 
 
 def scan_command(arguments, log):
@@ -237,11 +246,7 @@ def prepare(source, destination, version, commit, allow_dirty=False, scope="prod
     images = []
     runtime_images = set(external_images(source, "production"))
     for reference in external_images(source, scope):
-        if "@sha256:" not in reference:
-            raise ValueError(f"Unpinned image: {reference}")
-        resolved = registry_digest(reference)
-        repository = reference.split("@")[0].rsplit(":", 1)[0]
-        images.append({"declared": reference, "immutable": repository + "@" + resolved,
+        images.append({"declared": reference, "immutable": immutable_image(reference),
                        "usage": "runtime" if reference in runtime_images else "test"})
     write_json(destination / "external-components.json", images)
     write_json(destination / "package.cdx.json", {
@@ -549,6 +554,11 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
             if any(mismatches.values()):
                 detail = "; ".join(f"{name}: {', '.join(values)}" for name, values in mismatches.items() if values)
                 raise ValueError(f"External image inventory does not match source usage ({detail})")
+            if len(images) != len(declared):
+                raise ValueError("Duplicate declared images in the external inventory")
+            for item in images:
+                if immutable_image(item["declared"]) != item["immutable"]:
+                    raise ValueError(f"External image digest does not match the declared pin: {item['declared']}")
             summary["external_components"] = images
             shutil.copyfile(candidate / "external-components.json", reports / "external-components.json")
             locks = LOCKFILES if scope == "production" else TEST_LOCKFILES
@@ -597,17 +607,28 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
                 summary["errors"].append("Unresolved secret findings or scanner error")
             for name in locks:
                 label = name.replace("/", "-")
+                report = reports / f"{label}.json"
                 result = subprocess.run([sys.executable, "-m", "pip_audit", "--disable-pip", "--require-hashes",
                                          "--cache-dir", str(ROOT / "build/pip-audit-cache"),
-                                         "-r", str(source / name), "--format", "json", "--output", str(reports / f"{label}.json")],
+                                         "-r", str(source / name), "--format", "json", "--output", str(report)],
                                         stdout=subprocess.DEVNULL)
-                if result.returncode:
-                    audit = json.loads((reports / f"{label}.json").read_text())
-                    findings = sum(len(item.get("vulns", [])) for item in audit.get("dependencies", []))
-                    if scope == "test" and result.returncode == 1 and findings:
-                        summary.setdefault("test_audit_findings", {})[name] = findings
-                    else:
-                        summary["errors"].append(f"Python audit failed: {name}")
+                if not report.is_file():
+                    summary["errors"].append(f"Missing native dependency audit report: {name}")
+                    continue
+                audit = json.loads(report.read_text())
+                dependencies = audit.get("dependencies") if isinstance(audit, dict) else None
+                if not isinstance(dependencies, list) or not dependencies or any(
+                        not isinstance(item, dict) or not isinstance(item.get("vulns"), list) or item.get("skip_reason")
+                        for item in dependencies):
+                    summary["errors"].append(f"Missing native dependency inventory: {name}")
+                    continue
+                findings = sum(len(item["vulns"]) for item in dependencies)
+                if result.returncode != int(bool(findings)):
+                    summary["errors"].append(f"Python audit exit status does not match the report: {name}")
+                elif scope == "test" and findings:
+                    summary.setdefault("test_audit_findings", {})[name] = findings
+                elif findings:
+                    summary["errors"].append(f"Python audit failed: {name}")
         summary["scanner"] = json.loads(run([tool("trivy"), "--cache-dir", ROOT / "build/trivy-cache", "--version", "--format", "json"],
                                            capture_output=True, text=True).stdout)
         summary["tools"] = {name: spec["version"] for name, spec in
@@ -615,7 +636,7 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
         summary["pip_audit"] = run([sys.executable, "-m", "pip_audit", "--version"], capture_output=True, text=True).stdout.strip()
         summary["passed"] = not summary["errors"] and not summary.get("test_audit_findings") and not any(
             value["blocking"] for value in summary["scopes"].values())
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         summary["errors"].append(str(error))
     finally:
         write_scan_summary(reports, summary)
@@ -625,7 +646,7 @@ def scan(candidate, reports, allow_dirty=False, scope="production"):
     print(json.dumps({"passed": summary["passed"], "errors": summary["errors"],
                       "blocking": {name: len(value["blocking"]) for name, value in summary["scopes"].items()},
                       "accepted": {name: len(value["accepted"]) for name, value in summary["scopes"].items()}}))
-    return 0 if summary["passed"] else 1
+    return int(bool(summary["errors"]) if scope == "test" else not summary["passed"])
 
 
 def check_files(source, reports):
@@ -660,13 +681,9 @@ def check_secrets(source, reports):
     return 1 if unresolved else 0
 
 
-def select_releases(releases, tags="", published_tags=()):
-    drafts = {item["tag_name"] for item in releases if item.get("draft")}
+def select_releases(releases, tags=""):
     releases = [item for item in releases if not item.get("draft") and VERSION.fullmatch(item["tag_name"])]
     by_tag = {item["tag_name"]: item for item in releases}
-    for tag in published_tags:
-        if tag not in drafts and VERSION.fullmatch(tag):
-            by_tag.setdefault(tag, {"tag_name": tag, "prerelease": "-" in tag})
     if tags.strip():
         selected = list(dict.fromkeys(tag.strip() for tag in tags.split(",")))
         if any(tag not in by_tag for tag in selected):
@@ -674,11 +691,10 @@ def select_releases(releases, tags="", published_tags=()):
     else:
         def base(tag):
             return tuple(map(int, VERSION.fullmatch(tag).groups()[:3]))
-        supported = list(by_tag)
         stable = [tag for tag in by_tag if "-" not in tag and not by_tag[tag].get("prerelease")]
         latest = max(stable, key=base) if stable else None
-        selected = [latest] if latest in supported else []
-        candidates = [tag for tag in supported if "-rc." in tag and
+        selected = [latest] if latest else []
+        candidates = [tag for tag in by_tag if "-rc." in tag and
                       (not latest or base(tag) > base(latest))]
         if candidates:
             selected.append(max(candidates, key=lambda tag: (*base(tag), int(tag.rsplit(".", 1)[1]))))
@@ -704,7 +720,6 @@ def main():
             child.add_argument("--scope", choices=("production", "test"), default="production")
     releases = sub.add_parser("releases")
     releases.add_argument("--tags", default="")
-    releases.add_argument("--published-tags-file", type=Path)
     files = sub.add_parser("files")
     files.add_argument("--source", type=Path, default=ROOT)
     files.add_argument("--reports", type=Path, default=ROOT / "build/file-security")
@@ -721,8 +736,7 @@ def main():
         data = json.load(sys.stdin)
         if data and isinstance(data[0], list):
             data = [item for page in data for item in page]
-        published = args.published_tags_file.read_text().splitlines() if args.published_tags_file else []
-        print(json.dumps(select_releases(data, args.tags, published)))
+        print(json.dumps(select_releases(data, args.tags)))
     return 0
 
 

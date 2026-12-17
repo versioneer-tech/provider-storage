@@ -9,6 +9,11 @@ INTEGRATION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${INTEGRATION_DIR}/lib.bash"
 
 backend="$(selected_backend "${1:-}" "$0")"
+selection="${2:-}"
+if (( $# > 2 )) || [[ -n "${selection}" && "${backend}" != minio ]]; then
+  printf 'Only the MinIO profile takes a candidate CompositionRevision.\n' >&2
+  exit 1
+fi
 
 preflight_storage() {
   local backend="$1"
@@ -46,7 +51,27 @@ apply_storage() {
   local backend="$1"
   case "${backend}" in
     minio)
-      kube apply -f "${MANIFEST_DIR}/storages/minio.yaml"
+      if [[ -z "${selection}" ]]; then
+        kube apply -f "${MANIFEST_DIR}/storages/minio.yaml"
+      else
+        "${PROVIDER_STORAGE_PYTHON:-python3}" - "${MANIFEST_DIR}/storages/minio.yaml" "${selection}" <<'PY' | kube apply -f -
+import json
+from pathlib import Path
+import sys
+
+import yaml
+
+storages = list(yaml.safe_load_all(Path(sys.argv[1]).read_text()))
+selection = json.loads(sys.argv[2])
+for storage in storages:
+    crossplane = storage["spec"]["crossplane"]
+    crossplane.pop("compositionSelector", None)
+    crossplane["compositionRef"] = {"name": selection["composition"]}
+    crossplane["compositionUpdatePolicy"] = "Manual"
+    crossplane["compositionRevisionRef"] = {"name": selection["revision"]}
+print(yaml.safe_dump_all(storages), end="")
+PY
+      fi
       ;;
     aws)
       apply_template \

@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: provider-storage-publication
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   select_release_checks:
@@ -189,7 +189,7 @@ jobs:
           groups: "docs"
       - name: Install documentation tools
         run: |
-          python3 scripts/install-tools.py crdoc
+          python3 scripts/install-tools.py crdoc crane
           echo "$PWD/build/tools" >> "$GITHUB_PATH"
 
       - name: Generate API docs
@@ -212,17 +212,21 @@ jobs:
       - name: Publish versioned documentation
         env:
           GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ github.workspace }}/build/docs-registry
         run: |
           set -euo pipefail
+          mkdir -p "$DOCKER_CONFIG"
           gh auth setup-git --hostname github.com
           git fetch origin gh-pages --depth=1
           TAG="$GITHUB_REF_NAME"
+          is_latest="$(python3 scripts/release.py latest --repository "$GITHUB_REPOSITORY" \
+            --tag "$TAG" --commit "$(git rev-parse HEAD)")"
           newest="$(mike list --branch gh-pages --json | python3 -c '
           import json, re, sys
           versions = [item["version"] for item in json.load(sys.stdin)]
           stable = [value for value in versions if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value)]
           print(max(stable, key=lambda value: tuple(map(int, value.split(".")))) if stable else "0.0.0")')"
-          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && \
+          if [[ "$is_latest" == true ]] && \
              python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split("."))) < tuple(map(int, sys.argv[2].split("."))))' "$TAG" "$newest"; then
             mike deploy -b gh-pages "$TAG" latest --update-alias --push
             mike set-default -b gh-pages latest --push

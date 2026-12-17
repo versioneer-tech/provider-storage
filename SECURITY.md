@@ -95,9 +95,10 @@ can select older published tags. Unknown tags and missing evidence fail.
 Maintainers assess failed scans.
 
 The rescan downloads the saved candidate, verifies checksums and package
-digests, and applies the current policy and vulnerability data. It uses
-the commit recorded in the manifest. It does not independently resolve
-the published Git tag to check that commit.
+digests, and applies the current policy and vulnerability data. It resolves
+the published Git tag and checks that commit against the manifest and
+publication record. Registry-only tags in scheduled coverage fail the release
+evidence check while the workflow scans the selected GitHub releases.
 
 CI retains candidates for seven days and reports and SBOMs for 90 days,
 including failed scans. Release assets keep the inventories and scan results.

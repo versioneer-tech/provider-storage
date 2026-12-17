@@ -3,6 +3,7 @@
 
 """Check failure boundaries in artifact policy and release selection."""
 
+import hashlib
 import io
 import json
 import runpy
@@ -13,7 +14,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SECURITY = runpy.run_path(str(ROOT / "scripts/security.py"))
@@ -56,7 +57,9 @@ class ScanPolicyTests(unittest.TestCase):
         cases = (([], 'missing: ' + runtime),
                  ([{'declared': runtime, 'usage': 'runtime'},
                    {'declared': other, 'usage': 'test'}], 'unexpected: ' + other),
-                 ([{'declared': runtime, 'usage': 'test'}], 'wrong usage: ' + runtime))
+                 ([{'declared': runtime, 'usage': 'test'}], 'wrong usage: ' + runtime),
+                 ([{'declared': runtime, 'usage': 'runtime', 'immutable': TEST_IMAGE}],
+                  'does not match the declared pin: ' + runtime))
         for images, error in cases:
             with self.subTest(error=error), tempfile.TemporaryDirectory() as temporary:
                 candidate = Path(temporary) / 'candidate'
@@ -70,6 +73,7 @@ class ScanPolicyTests(unittest.TestCase):
                     'verify': lambda *a, **k: manifest,
                     'unpack_source': lambda *a: None,
                     'external_images': lambda *a: [runtime],
+                    'immutable_image': lambda reference: runtime,
                     'scan_command': scanner,
                 }), redirect_stdout(io.StringIO()):
                     self.assertEqual(SECURITY['scan'](candidate, reports), 1)
@@ -94,6 +98,7 @@ class ScanPolicyTests(unittest.TestCase):
                 'verify': lambda *a, **k: manifest,
                 'unpack_source': lambda *a: None,
                 'external_images': lambda *a: [image['declared']],
+                    'immutable_image': lambda reference: image['immutable'],
                 'scan_command': scanner,
                 'check_secrets': lambda *a: 0,
                 'LOCKFILES': (),
@@ -128,9 +133,11 @@ class ScanPolicyTests(unittest.TestCase):
 
             def python_audit(arguments, **_kwargs):
                 destination = Path(arguments[arguments.index('--output') + 1])
-                destination.write_text(json.dumps({'dependencies': [{'vulns': [{'id': 'test-advisory'}]}]}))
-                return subprocess.CompletedProcess(arguments, 1)
+                destination.write_text(json.dumps({'dependencies': dependencies}))
+                return subprocess.CompletedProcess(arguments, status)
 
+            dependencies = [{'vulns': [{'id': 'test-advisory'}]}]
+            status = 1
             with patch.dict(SECURITY['scan'].__globals__, {
                 'verify': lambda *a, **k: manifest,
                 'unpack_source': lambda *a: None,
@@ -138,12 +145,17 @@ class ScanPolicyTests(unittest.TestCase):
                 'scan_command': trivy_scan,
                 'run': trivy_run,
             }), patch('subprocess.run', side_effect=python_audit), redirect_stdout(io.StringIO()):
-                self.assertEqual(SECURITY['scan'](candidate, reports, scope='test'), 1)
+                self.assertEqual(SECURITY['scan'](candidate, reports, scope='test'), 0)
+                dependencies = [{'name': 'incomplete-inventory'}]
+                status = 0
+                self.assertEqual(SECURITY['scan'](candidate, reports.parent / 'incomplete', scope='test'), 1)
             summary = json.loads((reports / 'scan-summary.json').read_text())
             self.assertFalse(summary['passed'])
             self.assertEqual(summary['errors'], [])
             self.assertEqual(summary['test_audit_findings'], {'tests/requirements.txt': 1})
             self.assertIn('**REVIEW**', (reports / 'summary.md').read_text())
+            incomplete = json.loads((reports.parent / 'incomplete/scan-summary.json').read_text())
+            self.assertIn('Missing native dependency inventory: tests/requirements.txt', incomplete['errors'])
 
     def test_image_inventory_discovers_nested_yaml_suffixes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -375,8 +387,17 @@ class ReleaseSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             SECURITY['select_releases']([])
         with self.assertRaises(ValueError):
-            SECURITY['select_releases']([{'tag_name': '1.2.0', 'draft': True}], published_tags=['1.2.0'])
-        self.assertEqual(SECURITY['select_releases']([], published_tags=['1.2.0'])['include'], [{'tag': '1.2.0'}])
+            SECURITY['select_releases']([{'tag_name': '1.2.0', 'draft': True}])
+        releases = [{'tag_name': '1.2.0-rc.1'}, {'tag_name': '1.2.0-rc.2', 'draft': True}]
+        self.assertEqual(SECURITY['select_releases'](releases)['include'], [{'tag': '1.2.0-rc.1'}])
+        with self.assertRaises(ValueError):
+            SECURITY['select_releases'](releases, '1.2.0-rc.2')
+
+    def test_registry_evidence_gaps_do_not_displace_published_scans(self):
+        releases = [{'tag_name': '1.2.0-rc.2'}, {'tag_name': '1.3.0-rc.1', 'draft': True}]
+        tags = {'0.5.0', '0.5.1', '1.2.0-rc.1', '1.2.0-rc.2', '1.2.0-rc.10', '1.3.0-rc.1'}
+        self.assertEqual(RELEASE['missing_release_evidence'](releases, tags), ['0.5.1', '1.2.0-rc.10'])
+        self.assertEqual(SECURITY['select_releases'](releases)['include'], [{'tag': '1.2.0-rc.2'}])
 
 
 class QualificationTests(unittest.TestCase):
@@ -403,10 +424,12 @@ class QualificationTests(unittest.TestCase):
                     RELEASE['qualify']('example/repo', commit)
 
     def test_older_stable_and_rc_cannot_advance_latest(self):
-        releases = [{'tag_name': '2.0.0'}, {'tag_name': '3.0.0-rc.1', 'prerelease': True}]
+        releases = [{'tag_name': '2.0.0', 'draft': False},
+                    {'tag_name': '3.0.0-rc.1', 'draft': False, 'prerelease': True}]
         self.assertFalse(RELEASE['advances_latest']('1.9.9', releases))
         self.assertFalse(RELEASE['advances_latest']('3.0.0-rc.2', releases))
         self.assertTrue(RELEASE['advances_latest']('2.1.0', releases))
+        self.assertFalse(RELEASE['advances_latest']('2.1.0', releases, {'2.10.0', 'latest'}))
 
     def test_release_tag_must_have_a_valid_version_and_match_the_commit(self):
         security = RELEASE['check_tag'].__globals__['SECURITY']
@@ -422,11 +445,105 @@ class QualificationTests(unittest.TestCase):
         security = RELEASE['publish'].__globals__['SECURITY']
         manifest = {'packages': {'api': {'image': 'example.test/api', 'image_digest': 'sha256:' + 'a' * 64}}}
         with patch.object(security, 'verify', return_value=manifest), patch.object(security, 'run') as run:
-            with patch.dict(RELEASE['publish'].__globals__, {'pages': lambda path: []}):
+            with patch.dict(RELEASE['publish'].__globals__, check_remote_tag=Mock()):
                 with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, stdout='sha256:' + 'b' * 64)):
                     with self.assertRaisesRegex(ValueError, 'already identifies another package'):
                         RELEASE['publish']('example/repo', Path('candidate'), Path('reports'), '1.2.3', 'a' * 40, 1, 2, 3)
         run.assert_not_called()
+
+    def test_remote_tag_peels_annotated_tags_and_rejects_a_moved_ref(self):
+        repository = 'example/repo'
+        commit = 'a' * 40
+        responses = {
+            f'repos/{repository}/git/ref/tags/1.2.3': {'object': {'type': 'tag', 'sha': 'b' * 40}},
+            f'repos/{repository}/git/tags/{"b" * 40}': {'object': {'type': 'commit', 'sha': commit}},
+        }
+        with patch.dict(RELEASE['check_remote_tag'].__globals__, api=responses.__getitem__):
+            RELEASE['check_remote_tag'](repository, '1.2.3', commit)
+            with self.assertRaisesRegex(ValueError, 'does not match the checked commit'):
+                RELEASE['check_remote_tag'](repository, '1.2.3', 'c' * 40)
+
+    def test_retry_checks_original_identity_and_all_existing_assets_before_writes(self):
+        upload = RELEASE['upload_assets']
+        security = upload.__globals__['SECURITY']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            assets = [root / name for name in ('publication.json', 'package.xpkg', 'release-checksums.txt')]
+            for path in assets:
+                path.write_text(path.name)
+            identity, package = [{'name': path.name, 'id': index} for index, path in enumerate(assets[:2], 1)]
+            for existing, changed, expected in (
+                ([], None, ['publication.json', 'package.xpkg', 'release-checksums.txt']),
+                ([identity, package], None, ['release-checksums.txt']),
+                ([package], None, []),
+                ([identity, package], 'publication.json', []),
+                ([identity, package], 'package.xpkg', []),
+            ):
+                with self.subTest(existing=existing, changed=changed):
+                    written = []
+
+                    def run(arguments, stdout=None):
+                        if arguments[1] == 'api':
+                            asset = assets[int(arguments[2].rsplit('/', 1)[1]) - 1]
+                            stdout.write(b'changed' if asset.name == changed else asset.read_bytes())
+                        else:
+                            self.assertEqual(arguments[2], 'upload')
+                            written.append(arguments[-1].name)
+
+                    with patch.dict(upload.__globals__, find_release=Mock(return_value={'draft': True, 'assets': existing})), \
+                            patch.object(security, 'run', side_effect=run):
+                        if expected:
+                            self.assertTrue(upload('example/repo', '1.2.3', assets))
+                        else:
+                            with self.assertRaises(ValueError):
+                                upload('example/repo', '1.2.3', assets)
+                    self.assertEqual(written, expected)
+
+    def test_rescan_refuses_inconsistent_publication_and_downloaded_bytes(self):
+        download = RELEASE['download']
+        security = download.__globals__['SECURITY']
+        repository, tag, commit = 'example/repo', '1.2.3', 'a' * 40
+        package = {'image': 'example.test/api', 'image_digest': DIGEST}
+        publication = {'repository': repository, 'commit': commit, 'package_digests': {'api': DIGEST},
+                       'candidate_artifact_id': 1, 'reports_artifact_id': 2, 'workflow_run_id': 3}
+        manifest = {'commit': commit, 'packages': {'api': package}}
+        for conflict, expected in ((None, None), ('tag', 'Remote release tag'),
+                                   ('publication', 'Publication record'), ('checksum', 'Downloaded release asset')):
+            with self.subTest(conflict=conflict), tempfile.TemporaryDirectory() as temporary:
+                contents = {'security-manifest.json': json.dumps(manifest), 'publication.json': json.dumps({
+                    **publication, 'commit': 'b' * 40 if conflict == 'publication' else commit}),
+                    'scan-records.tar.gz': '', 'bootstrap-iam.sh': ''}
+                contents['release-checksums.txt'] = ''.join(
+                    f'{hashlib.sha256(value.encode()).hexdigest()}  {name}\n' for name, value in contents.items())
+                if conflict == 'checksum':
+                    contents['publication.json'] = '{}'
+                release = {'draft': False, 'assets': [{'name': name} for name in contents]}
+
+                def run(arguments, **kwargs):
+                    if arguments[0] == 'gh':
+                        target = Path(arguments[arguments.index('--dir') + 1])
+                        for index, option in enumerate(arguments):
+                            if option == '--pattern':
+                                name = arguments[index + 1]
+                                (target / name).write_text(contents[name])
+                        return None
+                    return subprocess.CompletedProcess(arguments, 0, stdout=DIGEST)
+
+                responses = {
+                    f'repos/{repository}/releases/tags/{tag}': release,
+                    f'repos/{repository}/git/ref/tags/{tag}': {
+                        'object': {'type': 'commit', 'sha': 'b' * 40 if conflict == 'tag' else commit}},
+                }
+                with patch.dict(download.__globals__, api=responses.__getitem__), \
+                        patch.object(security, 'verify', return_value=manifest), \
+                        patch.object(security, 'candidate_files', return_value=set()), \
+                        patch.object(security, 'run', side_effect=run):
+                    candidate = Path(temporary) / 'candidate'
+                    if expected:
+                        with self.assertRaisesRegex(ValueError, expected):
+                            download(repository, tag, candidate)
+                    else:
+                        download(repository, tag, candidate)
 
     def test_scan_bundle_is_reproducible_after_partial_upload(self):
         with tempfile.TemporaryDirectory() as temporary:

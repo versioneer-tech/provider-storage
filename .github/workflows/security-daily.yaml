@@ -35,15 +35,6 @@ jobs:
         uses: ./.github/actions/setup-uv
         with:
           groups: ""
-      - name: Read published package tags
-        run: |
-          mkdir -p "$DOCKER_CONFIG"
-          python3 scripts/install-tools.py crane
-          set -euo pipefail
-          for package in api minio aws otc ovh cloudferro; do
-            build/tools/crane ls "ghcr.io/versioneer-tech/provider-storage/$package" >> build/published-tags.txt
-          done
-          sort -u -o build/published-tags.txt build/published-tags.txt
       - name: Select supported releases
         id: releases
         env:
@@ -52,11 +43,22 @@ jobs:
         run: |
           set -euo pipefail
           matrix="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
-            python3 scripts/security.py releases --tags "$RELEASE_TAGS" --published-tags-file build/published-tags.txt)"
+            python3 scripts/security.py releases --tags "$RELEASE_TAGS")"
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+      - name: Check registry tags for release evidence
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DOCKER_CONFIG"
+          python3 scripts/install-tools.py crane
+          python3 scripts/release.py registry-evidence --repository "$GITHUB_REPOSITORY" 2>&1 |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
   scan:
     needs: releases
+    if: ${{ !cancelled() && needs.releases.outputs.matrix != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:

@@ -15,17 +15,20 @@ if [[ -n "${mode}" && ( "${backend}" != minio || "${mode}" != --candidate ) ]] |
   exit 1
 fi
 
+storage_args=("${backend}")
 if [[ "${mode}" == --candidate ]]; then
   : "${KUBECONFIG:?Set the dedicated Kind kubeconfig for candidate checks.}"
   "${INTEGRATION_DIR}/deploy-providers.bash" minio --candidate
-  "${PROVIDER_STORAGE_PYTHON:-python3}" "${INTEGRATION_DIR}/install-candidate.py" \
-    --kubeconfig "${KUBECONFIG}" --context "${KUBECTL_CONTEXT}"
+  minio_selection="$("${PROVIDER_STORAGE_PYTHON:-python3}" "${INTEGRATION_DIR}/install-candidate.py" \
+    --kubeconfig "${KUBECONFIG}" --context "${KUBECTL_CONTEXT}" --print-minio-selection)"
+  : "${minio_selection:?The candidate must supply a MinIO CompositionRevision.}"
+  storage_args+=("${minio_selection}")
   kube wait crd/storages.versioneer.at --for=create --timeout=2m
   kube wait crd/storages.versioneer.at --for=condition=Established --timeout=2m
 else
   "${INTEGRATION_DIR}/deploy-providers.bash" "${backend}"
 fi
-"${INTEGRATION_DIR}/deploy-storages.bash" "${backend}"
+"${INTEGRATION_DIR}/deploy-storages.bash" "${storage_args[@]}"
 "${INTEGRATION_DIR}/verify.bash" "${backend}"
 
 if [[ "${backend}" == minio ]]; then
