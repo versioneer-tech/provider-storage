@@ -531,22 +531,27 @@ class QualificationTests(unittest.TestCase):
             ):
                 with self.subTest(existing=existing, changed=changed):
                     written = []
+                    upload_url = 'https://uploads.github.com/repos/example/repo/releases/7/assets'
 
-                    def run(arguments, stdout=None):
-                        if arguments[1] == 'api':
-                            asset = assets[int(arguments[2].rsplit('/', 1)[1]) - 1]
-                            stdout.write(b'changed' if asset.name == changed else asset.read_bytes())
-                        else:
-                            self.assertEqual(arguments[2], 'upload')
-                            written.append(arguments[-1].name)
+                    def download_asset(arguments, stdout):
+                        asset = assets[int(arguments[2].rsplit('/', 1)[1]) - 1]
+                        stdout.write(b'changed' if asset.name == changed else asset.read_bytes())
 
-                    with patch.dict(upload.__globals__, find_release=Mock(return_value={'draft': True, 'assets': existing})), \
-                            patch.object(security, 'run', side_effect=run):
+                    def upload_asset(url, *arguments):
+                        path = arguments[-1]
+                        self.assertEqual(url, f'{upload_url}?name={path.name}')
+                        written.append(path.name)
+                        return {}
+
+                    release = {'id': 7, 'tag_name': '1.2.3', 'draft': True, 'assets': existing,
+                               'upload_url': upload_url + '{?name,label}'}
+                    with patch.dict(upload.__globals__, find_release=Mock(return_value=release), api=upload_asset), \
+                            patch.object(security, 'run', side_effect=download_asset):
                         if expected:
-                            self.assertTrue(upload('example/repo', '1.2.3', assets))
+                            self.assertEqual(upload('example/repo', '1.2.3', 'a' * 40, assets), release)
                         else:
                             with self.assertRaises(ValueError):
-                                upload('example/repo', '1.2.3', assets)
+                                upload('example/repo', '1.2.3', 'a' * 40, assets)
                     self.assertEqual(written, expected)
 
     def test_rescan_refuses_inconsistent_publication_and_downloaded_bytes(self):
