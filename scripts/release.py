@@ -84,10 +84,18 @@ def advances_latest(tag, releases, package_tags=()):
     return not versions or tuple(map(int, tag.split('.'))) >= max(versions)
 
 
-def find_release(repository, tag):
-    matches = [item for item in pages(f'repos/{repository}/releases') if item['tag_name'] == tag]
+def find_release(repository, tag, marker):
+    matches = []
+    prefix = f'<!-- publication {tag} '
+    for item in pages(f'repos/{repository}/releases'):
+        markers = [line for line in (item.get('body') or '').splitlines() if line.startswith(prefix)]
+        if item['tag_name'] != tag and not (item['draft'] and markers):
+            continue
+        if markers and markers != [marker]:
+            raise ValueError(f"Release {item['id']} was created for different publication inputs")
+        matches.append(item)
     if len(matches) > 1:
-        raise ValueError('Multiple releases match the publication tag')
+        raise ValueError('Multiple releases match the publication tag: ' + ', '.join(str(item['id']) for item in matches))
     return matches[0] if matches else None
 
 
@@ -164,14 +172,24 @@ def bundle_reports(reports, target):
                         bundle.addfile(info, source)
 
 
-def upload_assets(repository, tag, assets):
-    release = find_release(repository, tag)
+def upload_assets(repository, tag, commit, assets):
+    # Bind an untagged draft to the original artifacts before the first upload.
+    publication = next(path for path in assets if path.name == 'publication.json')
+    marker = f'<!-- publication {tag} {SECURITY.checksum(publication)} -->'
+    release = find_release(repository, tag, marker)
     if release is None:
-        SECURITY.run(['gh', 'release', 'create', tag, '--repo', repository, '--verify-tag', '--draft',
-                      '--generate-notes', *(['--prerelease'] if '-' in tag else [])])
-        release = find_release(repository, tag)
-        if release is None:
-            raise ValueError('Could not find the newly created release draft')
+        release = api(f'repos/{repository}/releases', '--method', 'POST',
+                      '-f', 'tag_name=' + tag, '-f', 'target_commitish=' + commit, '-f', 'body=' + marker,
+                      '-F', 'draft=true', '-F', 'generate_release_notes=true',
+                      '-F', 'prerelease=' + str('-' in tag).lower())
+        if not release.get('draft') or marker not in (release.get('body') or '').splitlines():
+            raise ValueError(f"Created release {release.get('id')} lacks the expected draft identity")
+    release_id = release.get('id')
+    if type(release_id) is not int or release_id <= 0:
+        raise ValueError('Invalid release ID')
+    actual_tag = release.get('tag_name') or ''
+    if actual_tag != tag and not (release['draft'] and (not actual_tag or actual_tag.startswith('untagged-'))):
+        raise ValueError(f'Release {release_id} has an unexpected tag: {actual_tag}')
     existing = release_assets(release)
     expected = {path.name for path in assets}
     if existing.keys() - expected:
@@ -192,10 +210,16 @@ def upload_assets(repository, tag, assets):
                                   '-H', 'Accept: application/octet-stream'], stdout=output)
                 if SECURITY.checksum(downloaded) != SECURITY.checksum(path):
                     raise ValueError('Existing release asset differs: ' + path.name)
-    for path in assets:
-        if path.name not in existing:
-            SECURITY.run(['gh', 'release', 'upload', tag, '--repo', repository, path])
-    return release['draft']
+    missing = [path for path in assets if path.name not in existing]
+    if missing:
+        upload_url = f'https://uploads.github.com/repos/{repository}/releases/{release_id}/assets'
+        if release.get('upload_url', '').casefold() != (upload_url + '{?name,label}').casefold():
+            raise ValueError(f'Release {release_id} has an unexpected asset upload URL')
+        for path in missing:
+            api(f'{upload_url}?name={quote(path.name, safe="")}', '--method', 'POST',
+                '-H', 'Content-Type: application/octet-stream',
+                '-H', f'Content-Length: {path.stat().st_size}', '--input', path)
+    return release
 
 
 def publish(repository, candidate, reports, tag, commit, candidate_id, reports_id, run_id):
@@ -230,8 +254,8 @@ def publish(repository, candidate, reports, tag, commit, candidate_id, reports_i
     checksums = candidate / 'release-checksums.txt'
     checksums.write_text(''.join(f'{SECURITY.checksum(path)}  {path.name}\n' for path in sorted(assets)))
     assets.append(checksums)
-    draft = upload_assets(repository, tag, assets)
-    if missing and not draft:
+    release = upload_assets(repository, tag, commit, assets)
+    if missing and not release['draft']:
         raise ValueError('Published release is missing a registry tag')
     for item in manifest['packages'].values():
         reference = item['image'] + ':' + tag
@@ -240,11 +264,15 @@ def publish(repository, candidate, reports, tag, commit, candidate_id, reports_i
         actual = SECURITY.run([SECURITY.tool('crane'), 'digest', reference], capture_output=True, text=True).stdout.strip()
         if actual != item['image_digest']:
             raise ValueError('Registry did not preserve the checked package manifest')
-    if draft:
+    if release['draft']:
         latest = '-' not in tag and advances_latest(tag, pages(f'repos/{repository}/releases'), registry_tags())
         check_remote_tag(repository, tag, commit)
-        SECURITY.run(['gh', 'release', 'edit', tag, '--repo', repository, '--tag', tag, '--verify-tag', '--draft=false',
-                      '--prerelease=' + str('-' in tag).lower(), '--latest=' + str(latest).lower()])
+        release_id = release['id']
+        published = api(f'repos/{repository}/releases/{release_id}', '--method', 'PATCH',
+                        '-f', 'tag_name=' + tag, '-f', 'target_commitish=' + commit, '-F', 'draft=false',
+                        '-F', 'prerelease=' + str('-' in tag).lower(), '-f', 'make_latest=' + str(latest).lower())
+        if published['id'] != release_id or published['tag_name'] != tag or published['draft']:
+            raise ValueError(f'GitHub did not finalize release {release_id} for {tag}')
 
 
 def main():
