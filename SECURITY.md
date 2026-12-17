@@ -70,17 +70,23 @@ Reports retain all severities and list unfixed HIGH counts separately.
 
 Record accepted findings in the [schema 5 policy](scripts/vulnerability-exceptions.json).
 Set `accepted_on` and `accepted_by` to the review date and reviewer email.
-Set `accepted_reason` when deferring an available fix. An acceptance applies
-to the listed advisories at the reviewed severity.
+Set `accepted_reason` when deferring an available fix. Vulnerability
+acceptances apply to the listed advisories at the reviewed severity.
 
 - Use `image` for findings in an exact image digest. An unfixed HIGH finding
   requires a `dependency` entry even when it comes from an image.
 - Use `dependency` for an unfixed HIGH finding in an exact source or image
   inventory, package, and installed version.
+- Add `end_of_life_os` to an `image` entry to accept end of support for that
+  image digest. Set `family` and `version` to the values reported by the
+  scanner. The entry's acceptance date and reviewer cover both the OS
+  and any listed advisories. For OS-only approval, omit `severity` and
+  `advisories`.
 
-Unsupported image operating systems, failed production audits, unresolved
-secret findings, scanner errors, and missing reports, inventories, or SBOMs
-always block release. [Synthetic secret fixtures](scripts/secret-fixtures.json)
+Unsupported image operating systems require a matching OS acceptance.
+Failed production audits, unresolved secret findings, scanner errors, and
+missing reports, inventories, or SBOMs always block release.
+[Synthetic secret fixtures](scripts/secret-fixtures.json)
 match only the listed rules, file paths, and whole-file checksums.
 
 Review entries against the current candidate and supported releases. Remove

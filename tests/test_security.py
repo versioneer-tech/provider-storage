@@ -229,6 +229,8 @@ class VulnerabilityExceptionTests(unittest.TestCase):
                            "package": "test-package", "installed_version": "1.0",
                            "dependencies_sha256": SECURITY["dependency_checksum"]("source", report(self.finding))}
         del self.dependency["accepted_reason"]
+        self.os_acceptance = {"family": "alpine", "version": "3.20.3"}
+        self.image_with_os = {**self.image, "end_of_life_os": self.os_acceptance}
 
     def policy(self, *entries):
         return json.dumps({"schema": 5, "exceptions": entries})
@@ -299,6 +301,13 @@ class VulnerabilityExceptionTests(unittest.TestCase):
         for entry in (self.image, self.dependency):
             with self.subTest(scope=entry["scope"]), self.assertRaises(ValueError):
                 parse(self.policy(entry, {**entry, **overlap}))
+        for change in ({"family": ""}, {"version": None}, {"accepted_on": "2026-12-16"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse(self.policy({**self.image, "end_of_life_os": {**self.os_acceptance, **change}}))
+        with self.assertRaises(ValueError):
+            parse(self.policy({**self.dependency, "end_of_life_os": self.os_acceptance}))
+        with self.assertRaisesRegex(ValueError, "Duplicate image OS exception"):
+            parse(self.policy(self.image_with_os, {**self.image_with_os, "severity": "CRITICAL"}))
 
     def test_image_exception_cannot_cover_unsupported_os_or_missing_inventory(self):
         exceptions = SECURITY["parse_vulnerability_exceptions"](self.policy(self.image))
@@ -313,23 +322,64 @@ class VulnerabilityExceptionTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, "inventory"):
                 SECURITY["assess"](data, TEST_IMAGE, exceptions, self.today)
 
+    def test_os_acceptance_matches_exact_image_and_os_and_preserves_other_checks(self):
+        assess = SECURITY["assess"]
+        os_only = {key: value for key, value in self.image_with_os.items()
+                   if key not in {"advisories", "severity"}}
+        exceptions = SECURITY["parse_vulnerability_exceptions"](self.policy(os_only))
+        os_info = {"Family": "alpine", "Name": "3.20.3", "EOSL": True}
+        finding = {**self.finding, "FixedVersion": "2.0"}
+        data = report(finding, os_info=os_info)
+        data["Results"].append({"Class": "os-pkgs", "Packages": [{"Name": "musl", "Version": "1"}]})
+        for entry in (os_only, {**os_only, "advisories": []}):
+            with self.subTest(entry=entry):
+                policy = SECURITY["parse_vulnerability_exceptions"](self.policy(entry))
+                result = assess(data, TEST_IMAGE, policy, self.today)
+                self.assertEqual(result["accepted_os"], {**self.os_acceptance, "scope": TEST_IMAGE,
+                                                          "accepted_on": self.image["accepted_on"],
+                                                          "accepted_by": self.image["accepted_by"]})
+                self.assertEqual([item["VulnerabilityID"] for item in result["blocking"]], [self.advisory])
+        for scope, detected_os, today in (
+            (TEST_IMAGE[:-1] + "b", os_info, self.today),
+            ("example.com/other/image@" + DIGEST, os_info, self.today),
+            (TEST_IMAGE, {**os_info, "Family": "other"}, self.today),
+            (TEST_IMAGE, {**os_info, "Name": "3.20.4"}, self.today),
+            (TEST_IMAGE, os_info, date(2026, 12, 15)),
+        ):
+            data["Metadata"]["OS"] = detected_os
+            with self.subTest(scope=scope, os=detected_os, today=today):
+                with self.assertRaisesRegex(SECURITY["UnsupportedImageOS"], "end of support"):
+                    assess(data, scope, exceptions, today)
+        data["Metadata"]["OS"] = os_info
+        data["Results"].pop()
+        with self.assertRaisesRegex(ValueError, "Missing image OS package inventory"):
+            assess(data, TEST_IMAGE, exceptions, self.today)
+
     def test_publication_rechecks_mixed_acceptances_and_policy_checksum(self):
         verify = SECURITY["verify_scan_policy"]
         image = {"immutable": TEST_IMAGE, "usage": "runtime"}
         with tempfile.TemporaryDirectory() as temporary:
             reports = Path(temporary)
             path = reports / "vulnerability-exceptions.json"
-            path.write_text(self.policy(self.image, self.dependency))
+            path.write_text(self.policy(self.image_with_os, self.dependency))
             summary = {"files": {path.name: SECURITY["checksum"](path)}}
             (reports / "source.json").write_text(json.dumps(report(self.finding)))
             image_report = reports / "external-00.json"
             finding = {**self.finding, "FixedVersion": "2.0"}
-            image_report.write_text(json.dumps(report(finding)))
+            data = report(finding, os_info={"Family": "alpine", "Name": "3.20.3", "EOSL": True})
+            data["Results"].append({"Class": "os-pkgs", "Packages": [{"Name": "musl", "Version": "1"}]})
+            image_report.write_text(json.dumps(data))
             with patch.dict(verify.__globals__, VULNERABILITY_EXCEPTIONS=path):
                 verify(summary, reports, [image], self.today)
+                data["Metadata"]["OS"]["Name"] = "3.20.4"
+                image_report.write_text(json.dumps(data))
+                with self.assertRaisesRegex(SECURITY["UnsupportedImageOS"], "end of support"):
+                    verify(summary, reports, [image], self.today)
                 with self.assertRaisesRegex(ValueError, "Unaccepted findings remain: source"):
                     verify(summary, reports, [image], date(2026, 12, 15))
-                image_report.write_text(json.dumps(report({**finding, "VulnerabilityID": "CVE-2026-2000"})))
+                data["Metadata"]["OS"]["Name"] = "3.20.3"
+                data["Results"][0]["Vulnerabilities"][0]["VulnerabilityID"] = "CVE-2026-2000"
+                image_report.write_text(json.dumps(data))
                 with self.assertRaisesRegex(ValueError, "Unaccepted findings remain: external-00"):
                     verify(summary, reports, [image], self.today)
                 image_report.write_text("{}")
